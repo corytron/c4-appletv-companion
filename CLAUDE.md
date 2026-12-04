@@ -12,7 +12,7 @@ The starting brief is `local/handoff-2026-12-04.md` (private: house device ids).
 - **No internet reliance.** Local network only; no cloud, not even as a fallback.
 - **No IR** for anything the network can do.
 - **Minimize polling:** the Companion protocol pushes power changes; poll only where no event exists, at the slowest cadence that works, and say why in the contract.
-- **No long test waits:** nothing more than about a minute of waiting on the house blocks a build.
+- **No long test waits, no overnight tests** (owner, 2026-12-04): nothing more than about a minute of waiting on the house blocks a build, and nothing holds a connection to the box overnight.
 - **No manual steps for me:** never hand me clicks or commands. Composer work goes to the Windows session; tests at the TV are one step at a time, one ask, wait for done, next.
 - **Hardware tests:** nothing that needs me, turns the Apple TV on or starts a video scene before 2026-12-05. After that, only when I've said the room is free, and every test restores the state it found.
 - When something about the Control4 or Apple protocols is uncertain, check the sources and say what is verified and what is assumed. Do not invent DriverWorks API calls or Companion messages: a message is verified against pyatv's source (cite file and function) or a capture from the box.
