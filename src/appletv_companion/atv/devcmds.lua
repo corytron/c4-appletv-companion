@@ -392,4 +392,26 @@ function M.handlers.Room_Off(params)
 	try("ROOMOFF sent", C4.SendToDevice, C4, room, "ROOM_OFF", {})
 end
 
+-- Timing of the driver's own crypto on the controller (the JIT on): one
+-- X25519 key pair and shared secret, one Ed25519 signature and the module's
+-- self-test, as a pair-verify does them. Read-only; keys in memory only.
+function M.handlers.Crypto_Timing()
+	local ok, crypto = pcall(require, "atv.crypto")
+	if not ok then return say("TIMING", "atv.crypto failed to load", crypto) end
+	local function timed(tag, fn, n)
+		n = n or 10
+		local t0 = clock()
+		local r1, r2
+		for _ = 1, n do r1, r2 = fn() end
+		say("TIMING", tag, string.format("%.2f ms each", (clock() - t0) * 1000 / n), r1 ~= nil, r2)
+	end
+	local a_priv, a_pub = crypto.x25519_keypair()
+	local _, b_pub = crypto.x25519_keypair()
+	timed("x25519_keypair", function() return (crypto.x25519_keypair()) end)
+	timed("x25519 shared", function() return crypto.x25519(a_priv, b_pub) end)
+	local seed = crypto.ed25519_keypair()
+	timed("ed25519_sign", function() return crypto.ed25519_sign(seed, a_pub .. b_pub) end)
+	timed("self_test", function() return crypto.self_test() end, 3)
+end
+
 return M

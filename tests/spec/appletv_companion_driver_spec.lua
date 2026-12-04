@@ -1,13 +1,17 @@
--- The Apple TV Companion driver as the scaffold leaves it (#1,
--- docs/scaffold-design.md section 4): its driver.xml, its two rows, the build
--- kind (the Hue project's I-4 to I-6) and the dev loop's hook, which has the
--- Modern Forms fan driver's shape. The checks every driver passes are in
--- drivers_spec.lua. Ported from corytron/c4-awolvision-driver@33f0eb4
+-- The Apple TV Companion driver (#2, docs/v1-design.md section 4): its
+-- driver.xml, how driver.lua routes Director's entry points to atv/app.lua
+-- (whose own behaviour is tests/spec/app_spec.lua's), the build kind (the Hue
+-- project's I-4 to I-6) and the dev loop's hook, which has the Modern Forms
+-- fan driver's shape (the scaffold's, #1, docs/scaffold-design.md section 4).
+-- The checks every driver passes are in drivers_spec.lua. Ported from corytron/c4-awolvision-driver@33f0eb4
 -- tests/spec/awol_projector_driver_spec.lua (that project's scaffold spec,
 -- itself from corytron/c4-modernforms-driver, tests/spec/fan_driver_spec.lua
 -- at 8c47453), with this driver's names and the dev server's port.
 
 local fake = require("helpers.fake_c4")
+local fake_net = require("helpers.fake_net")
+local fake_atv = require("helpers.fake_atv")
+local fx = require("fixtures.mdns_replies")
 local log = require("common.log")
 
 local DRIVER = "appletv_companion"
@@ -37,6 +41,14 @@ end
 
 local function field(body, tag)
 	return body and body:match("<" .. tag .. ">(.-)</" .. tag .. ">")
+end
+
+-- A controller where the driver cannot open its mDNS binding (no dynamic
+-- network calls): the specs that count the version look's timers see none
+-- of the discovery's (atv/transport.lua answers "no CreateNetworkConnection").
+local function offline(c4)
+	c4.CreateNetworkConnection = nil
+	return c4
 end
 
 local function delays(c4)
@@ -158,17 +170,21 @@ describe("Apple TV Companion driver", function()
 	end)
 
 	describe("startup", function()
-		it("does nothing before late init, then shows its version with Debug Mode off", function()
+		it("only adds its variables before late init, then shows its version with Debug Mode off", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
 			env.OnDriverInit("DIT_ADDING")
 			-- UpdateProperty, SetTimer and GetDriverConfigInfo are not safe
-			-- before late init [API 22_miscellaneous/_25.2-SafeUsageTable.md].
-			assert.same({}, c4.calls)
+			-- before late init [API 22_miscellaneous/_25.2-SafeUsageTable.md];
+			-- AddVariable belongs there, always in the same order [API 36_variable/_1].
+			local names = {}
+			for _, call in ipairs(c4.calls) do names[#names + 1] = call.name .. " " .. tostring(call.args[1]) end
+			assert.same({ "AddVariable POWER_STATE", "AddVariable AWAKE", "AddVariable CONNECTED" }, names)
 			env.OnDriverLateInit("DIT_ADDING")
 			assert.equal("1", env.Properties["Driver Version"])
-			assert.same({ { "Driver Version", "1" } }, c4.calls_to("UpdateProperty"))
+			assert.same({ "Driver Version", "1" }, c4.calls_to("UpdateProperty")[1])
+			assert.equal("Not paired: run the action Pair With Apple TV", env.Properties.Status)
 			assert.is_false(log.enabled("debug"))
-			assert.same({}, c4.active_timers())
+			assert.same({ 1500 }, delays(c4), "only the mDNS window, waiting for its binding")
 		end)
 
 		it("applies a Debug Mode already On at late init, and follows its changes", function()
@@ -191,6 +207,7 @@ describe("Apple TV Companion driver", function()
 
 		it("looks at its version again at 5 s and 10 s while Director answers nothing", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
+			offline(c4)
 			c4.config_info.version = ""
 			env.OnDriverLateInit("DIT_ADDING")
 			assert.equal("", env.Properties["Driver Version"])
@@ -205,6 +222,7 @@ describe("Apple TV Companion driver", function()
 
 		it("gives up after the third look", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
+			offline(c4)
 			c4.config_info.version = ""
 			env.OnDriverLateInit("DIT_ADDING")
 			c4.fire_timers()
@@ -217,6 +235,7 @@ describe("Apple TV Companion driver", function()
 		it("shows the build's own stamp when Director answers the lookup with nothing", function()
 			with_module("common.build_version", function() return "196" end, function()
 				local env, c4 = fake.load_driver(DRIVER, {})
+				offline(c4)
 				c4.config_info.version = ""
 				env.OnDriverLateInit("DIT_ADDING")
 				assert.equal("196", env.Properties["Driver Version"])
@@ -226,6 +245,7 @@ describe("Apple TV Companion driver", function()
 
 		it("keeps one look pending when late init runs again, and stops it on destroy", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
+			offline(c4)
 			c4.config_info.version = ""
 			env.OnDriverLateInit("DIT_STARTUP")
 			c4.fire_timers()
@@ -255,15 +275,142 @@ describe("Apple TV Companion driver", function()
 			assert.same({}, lines)
 		end)
 
-		it("makes no network call: no url transfer, no connection, nothing sent", function()
+		it("unpaired, it only asks the network for Apple TVs: one mDNS window, no TCP, no room command", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
 			env.OnDriverInit("DIT_ADDING")
 			env.OnDriverLateInit("DIT_ADDING")
 			assert.same({}, c4.transfers)
-			for _, name in ipairs({ "CreateNetworkConnection", "NetConnect", "SendToNetwork", "SendToDevice",
-				"SendToProxy" }) do
-				assert.same({}, c4.calls_to(name), name)
+			assert.same({ { 6353, "224.0.0.251" } }, c4.calls_to("CreateNetworkConnection"))
+			assert.same({ { 6353, 5353, "UDP" } }, c4.calls_to("NetConnect"))
+			assert.same({}, c4.calls_to("SendToProxy"))
+			local commands = {}
+			for _, m in ipairs(c4.sent) do commands[#commands + 1] = m.command end
+			assert.same({ "GET_WATCH_DEVICES" }, commands, "the room's source list, read-only (K4)")
+			c4.fire_timers()
+			assert.equal(1, #c4.calls_to("SendToNetwork"), "the question goes out once the window opens")
+		end)
+	end)
+
+	describe("the companion (atv/app.lua) behind driver.lua", function()
+		local ROOM, PROXY, BINDING = 7, 9002, 6353
+
+		-- The fixtures' pairing with box A, stored as a pairing would store it.
+		local function seed(c4)
+			local creds = fake_atv.credentials()
+			creds.rp_id = "aaaaaaaaaa01"
+			assert(require("atv.store").new({ c4 = c4 }):save({ credentials = creds, identity = fx.ID_A,
+				address = "10.0.2.180", port = fx.PORT_A }))
+			return creds
+		end
+
+		it("routes the actions and the conditionals; a bare command of an action's name is no action", function()
+			local env, c4 = fake.load_driver(DRIVER, {}, { crypto = true })
+			env.OnDriverInit("DIT_ADDING")
+			env.OnDriverLateInit("DIT_ADDING")
+			env.ExecuteCommand("LUA_ACTION", { ACTION = "Pair With Apple TV" })
+			assert.equal("Looking for Apple TVs on the network", env.Properties.Status)
+			assert.equal(1, #c4.calls_to("NetConnect"), "it joins the window late init opened")
+			env.ExecuteCommand("LUA_ACTION", { ACTION = "Reconnect Now" })
+			assert.truthy(env.Properties["Last Action"]:find("a pairing is running", 1, true))
+			env.ExecuteCommand("Forget Pairing", {})
+			assert.equal("Looking for Apple TVs on the network", env.Properties.Status, "common/dispatch.lua's rule")
+			assert.is_false(env.TestCondition("BOOL_CONNECTED", { VALUE = "True" }))
+			assert.is_true(env.TestCondition("BOOL_CONNECTED", { VALUE = "False" }))
+			assert.is_false(env.TestCondition("BOOL_AWAKE", { VALUE = "True" }))
+			assert.is_false(env.TestCondition("NO_SUCH_CONDITIONAL", {}))
+			assert.has_no.errors(function()
+				env.ReceivedFromNetwork(6001, 1234, "not the transport's")
+				env.OnConnectionStatusChanged(6001, 1234, "ONLINE")
+				env.OnWatchedVariableChanged(12345, 1000, "1")
+			end)
+		end)
+
+		it("connects to the paired box and turns the room on at a wake, through Director's entry points", function()
+			local env, c4 = fake.load_driver(DRIVER, { ["Room Automation"] = "On" }, { crypto = true })
+			seed(c4)
+			local net = fake_net.install(c4)
+			net:route(env) -- the driver's ReceivedFromNetwork and OnConnectionStatusChanged
+			fake.project.devices[PROXY] = { name = "Apple TV", room_id = ROOM, c4i = "media_player.c4i",
+				driver_name = "Apple TV" }
+			fake.project.rooms[ROOM].watch = { { id = PROXY, type = "HDMI" } }
+			env.OnDriverInit("DIT_STARTUP")
+			env.OnDriverLateInit("DIT_STARTUP")
+			env.Properties["Apple TV Source"] = "Apple TV"
+			env.OnPropertyChanged("Apple TV Source")
+
+			net:online(BINDING)
+			net:answer(BINDING, fx.box_a)
+			c4.advance(3000)
+			local client = net:last_client()
+			assert.equal("10.0.2.180", client.host)
+			client:accept()
+			local box = fake_atv.new({ power = 1 })
+			box:attach(function(bytes)
+				if client.state == "open" then client:push(bytes) end
+			end, function() end)
+			local function pump()
+				for _ = 1, 200 do
+					net:flush()
+					local moved = false
+					local out = client:take()
+					if out ~= "" then
+						box:feed(out)
+						moved = true
+					end
+					if #box.outbox > 0 then
+						box:flush()
+						moved = true
+					end
+					if fake.pump() > 0 then moved = true end
+					if not moved and #net.pending == 0 then return end
+				end
+				error("pump: runaway")
 			end
+			local function wait(ms)
+				while ms > 0 do
+					local step = math.min(500, ms)
+					c4.advance(step)
+					ms = ms - step
+					pump()
+				end
+			end
+			pump()
+			assert.is_true(env.TestCondition("BOOL_CONNECTED", { VALUE = "True" }))
+			assert.is_false(env.TestCondition("BOOL_AWAKE", { VALUE = "True" }))
+			assert.equal("Asleep", env.Properties.Power)
+			assert.equal("1", c4.variables.CONNECTED.value)
+
+			wait(21000)
+			box:push_power(3)
+			pump()
+			wait(1000)
+			assert.same({ "Apple TV Woke", "Turned Room On" }, c4.events_fired)
+			assert.equal(tostring(PROXY), fake.variable_value(ROOM, 1000))
+			assert.is_true(env.TestCondition("BOOL_AWAKE", { VALUE = "True" }))
+			assert.equal("AWAKE", c4.variables.POWER_STATE.value)
+
+			env.OnDriverDestroyed("DIT_UPDATING")
+			assert.equal("closed", client.state)
+			assert.same({}, c4.active_timers())
+		end)
+
+		it("hands the dev loop the store's redactor, which knows the pairing's secret key", function()
+			local stub = stub_devloop()
+			function stub.set_redactor(fn)
+				stub.redactor = fn
+			end
+			with_devloop(function() return stub end, function()
+				local env, c4 = fake.load_driver(DRIVER, {}, { crypto = true })
+				local creds = seed(offline(c4))
+				assert.equal("function", type(stub.redactor))
+				env.OnDriverInit("DIT_STARTUP")
+				env.OnDriverLateInit("DIT_STARTUP")
+				local secret = fake_atv.hex(creds.ltsk)
+				local line = stub.redactor("ltsk " .. secret)
+				assert.is_nil(line:find(secret, 1, true), line)
+				env.OnDriverDestroyed("DIT_UPDATING")
+				assert.same({}, c4.active_timers())
+			end)
 		end)
 	end)
 
@@ -303,11 +450,12 @@ describe("Apple TV Companion driver", function()
 			with_build_kind("release", function()
 				local env, c4 = fake.load_driver(DRIVER, {})
 				env.OnDriverInit("DIT_ADDING")
-				assert.same({ { "AllowExecute", false } }, (function()
+				assert.same({ { "AllowExecute", false }, { "AddVariable", "POWER_STATE" }, { "AddVariable", "AWAKE" },
+					{ "AddVariable", "CONNECTED" } }, (function()
 					local out = {}
 					for _, call in ipairs(c4.calls) do out[#out + 1] = { call.name, call.args[1] } end
 					return out
-				end)(), "AllowExecute, which is safe in OnDriverInit, and nothing else")
+				end)(), "AllowExecute first, then the variables: both belong in OnDriverInit")
 				env.OnDriverLateInit("DIT_ADDING")
 				assert.equal("1", env.Properties["Driver Version"])
 			end)
@@ -413,6 +561,7 @@ describe("Apple TV Companion driver", function()
 			local printed = with_print(function()
 				with_devloop(function() error("module 'common.devloop' not found: release build") end, function()
 					local env, c4 = fake.load_driver(DRIVER, { ["Dev Server"] = DEV_SERVER })
+					offline(c4)
 					assert.is_nil(require("common.dispatch").properties["Dev_Server"])
 					env.OnDriverLateInit("DIT_STARTUP")
 					env.Properties["Dev Server"] = ""
@@ -451,6 +600,7 @@ describe("Apple TV Companion driver", function()
 			local stub = stub_devloop()
 			with_devloop(function() return stub end, function()
 				local env, c4 = fake.load_driver(DRIVER, { ["Dev Server"] = DEV_SERVER })
+				offline(c4)
 				c4.config_info.version = ""
 				env.OnDriverLateInit("DIT_STARTUP")
 				assert.same({ 5000 }, delays(c4), "a version look pending when the reload comes")
