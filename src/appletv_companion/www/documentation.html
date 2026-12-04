@@ -32,7 +32,7 @@ code { font-family: Consolas, "Courier New", monospace; font-size: 13px; backgro
 <h1>Apple TV Companion</h1>
 <p class="subtitle">Follows an Apple TV's real power state, read from the Apple TV itself over the home network, and runs one Control4 room with it: the Apple TV wakes, the room comes on with the Apple TV as its source; the Apple TV goes to sleep, the room turns off; the room is turned off in Control4, the Apple TV goes to sleep. It runs <b>beside</b> Control4's own Apple TV driver, which keeps navigation, apps and voice. This is an independent, community-written driver: neither Apple's nor Control4's own.</p>
 
-<div class="note"><b>Beta.</b> Version 1.0 is being tested: its <code>1.0-beta</code> prereleases are for testers who know Control4. Try it on a test system first, keep a Composer backup, and keep the way back at hand (section 11, "Removing the companion"). What has been seen on real hardware, and what has not yet, is at the end of section 12.</div>
+<div class="note"><b>Version 1.0.</b> Keep a Composer backup before you install or update it, and keep the way back at hand (section 11, "Removing the companion"). What has been seen on real hardware, and what has not yet, is at the end of section 12.</div>
 
 <h3>Contents</h3>
 <ol class="toc">
@@ -341,7 +341,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 
 <h3 id="notyet">Seen on real hardware, and not yet</h3>
 <p>Seen on a controller with OS 3.4.3 and an Apple TV 4K (3rd generation) with tvOS 27.2.1: finding two Apple TVs on the network; pairing with the PIN; reconnecting by itself within a few seconds after the driver restarted; the sleep, wake and screensaver reports; the announcement of a wake about 4 seconds before its report; the room turning off after its delay (then 5 seconds) after a sleep; the room coming on with the Apple TV about a second after the wake was reported (before the driver acted on the announcement); a Room Off putting the Apple TV to sleep.</p>
-<p>Not yet seen, and may change in later betas: the room coming on when the wake is announced, and turning off again when no wake follows; OS 4.x controllers; other Apple TV models and tvOS versions; the Apple TV's deep sleep and its Sleep After timer; the <b>Address</b> fallback on a network that drops multicast; a pairing removed on the Apple TV, and a restart or a tvOS update of the Apple TV.</p>
+<p>Not yet seen, and may change in later versions: the room turning off again when an early wake sign is not followed by a wake; OS 4.x controllers; other Apple TV models and tvOS versions; the Apple TV's deep sleep and its Sleep After timer; the <b>Address</b> fallback on a network that drops multicast; a pairing removed on the Apple TV, and a restart or a tvOS update of the Apple TV.</p>
 
 <!-- CHANGELOG -->
 
