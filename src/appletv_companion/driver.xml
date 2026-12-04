@@ -47,6 +47,120 @@
 				<type>STRING</type>
 				<readonly>true</readonly>
 			</property>
+			<!-- The v1 surface (docs/v1-design.md section 4). Status rows first,
+			     then the pairing, then the room settings. -->
+			<property>
+				<name>Status</name>
+				<default>Not paired</default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Power</name>
+				<default>Unknown</default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Last Action</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Apple TV Found</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<!-- DYNAMIC_LIST rows: the driver fills them with C4:UpdatePropertyList
+			     [verified: API 24_properties/_6-UpdatePropertyList.md]; the items
+			     are not persisted, the choice comes back in OnPropertyChanged. -->
+			<property>
+				<name>Apple TV Box</name>
+				<type>DYNAMIC_LIST</type>
+				<readonly>false</readonly>
+				<tooltip>The Apple TV to pair with, from the ones found on the network; then run the action Pair With Apple TV</tooltip>
+			</property>
+			<property>
+				<name>Pairing PIN</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+				<tooltip>The four digits the Apple TV shows after Pair With Apple TV; type them and click Set</tooltip>
+			</property>
+			<property>
+				<name>Address</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+				<tooltip>Leave empty: the driver finds the Apple TV by itself. Only for networks that block multicast: the Apple TV's IP address</tooltip>
+			</property>
+			<property>
+				<name>Room</name>
+				<type>DYNAMIC_LIST</type>
+				<readonly>false</readonly>
+				<tooltip>The room this driver turns on and off with the Apple TV (one room per driver)</tooltip>
+			</property>
+			<property>
+				<name>Apple TV Source</name>
+				<type>DYNAMIC_LIST</type>
+				<readonly>false</readonly>
+				<tooltip>The Apple TV source in that room (Control4's own Apple TV driver), which this driver selects when the Apple TV wakes</tooltip>
+			</property>
+			<property>
+				<name>Room Automation</name>
+				<type>LIST</type>
+				<items>
+					<item>Off</item>
+					<item>On</item>
+				</items>
+				<default>Off</default>
+				<readonly>false</readonly>
+				<tooltip>On: the Apple TV waking turns the room on, and its sleep turns the room off. Events and variables work either way</tooltip>
+			</property>
+			<property>
+				<name>Switch From Another Source</name>
+				<type>LIST</type>
+				<items>
+					<item>No</item>
+					<item>Yes</item>
+				</items>
+				<default>No</default>
+				<readonly>false</readonly>
+				<tooltip>Yes: a wake also switches a room that is watching another source to the Apple TV</tooltip>
+			</property>
+			<property>
+				<name>Room Off Delay (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>300</maximum>
+				<default>5</default>
+				<readonly>false</readonly>
+				<tooltip>Seconds between the Apple TV going to sleep and the room turning off; a wake in between cancels it</tooltip>
+			</property>
+			<property>
+				<name>Sleep At Room Off</name>
+				<type>LIST</type>
+				<items>
+					<item>Off</item>
+					<item>On</item>
+				</items>
+				<default>On</default>
+				<readonly>false</readonly>
+				<tooltip>On: when the room turns off and no room is watching the Apple TV, put the Apple TV to sleep</tooltip>
+			</property>
+			<property>
+				<name>Wake On Room Select</name>
+				<type>LIST</type>
+				<items>
+					<item>Off</item>
+					<item>On</item>
+				</items>
+				<default>On</default>
+				<readonly>false</readonly>
+				<tooltip>On: wake the Apple TV when the room selects it. Turn off the Control4 Apple TV driver's Send Menu Tap on ON and Send Menu Tap/Hold on OFF</tooltip>
+			</property>
 			<property>
 				<name>Debug Mode</name>
 				<type>LIST</type>
@@ -67,7 +181,54 @@
 			</property>
 			<!-- DEV-ONLY END -->
 		</properties>
+		<actions>
+			<action>
+				<name>Pair With Apple TV</name>
+				<command>Pair With Apple TV</command>
+				<sort_order>1</sort_order>
+			</action>
+			<action>
+				<name>Forget Pairing</name>
+				<command>Forget Pairing</command>
+				<sort_order>2</sort_order>
+			</action>
+			<action>
+				<name>Reconnect Now</name>
+				<command>Reconnect Now</command>
+				<sort_order>3</sort_order>
+			</action>
+		</actions>
 	</config>
+	<events>
+		<event><id>1</id><name>Apple TV Woke</name><description>When NAME sees the Apple TV wake up</description><sort_order>0</sort_order></event>
+		<event><id>2</id><name>Apple TV Slept</name><description>When NAME sees the Apple TV go to sleep</description><sort_order>1</sort_order></event>
+		<event><id>3</id><name>Turned Room On</name><description>When NAME turns the room on to the Apple TV</description><sort_order>2</sort_order></event>
+		<event><id>4</id><name>Turned Room Off</name><description>When NAME turns the room off after the Apple TV slept</description><sort_order>3</sort_order></event>
+		<event><id>5</id><name>Put Apple TV To Sleep</name><description>When NAME puts the Apple TV to sleep</description><sort_order>4</sort_order></event>
+		<event><id>6</id><name>Woke Apple TV</name><description>When NAME wakes the Apple TV</description><sort_order>5</sort_order></event>
+		<event><id>7</id><name>Connection Lost</name><description>When NAME loses its connection to the Apple TV</description><sort_order>6</sort_order></event>
+		<event><id>8</id><name>Pairing Needed</name><description>When NAME needs to be paired with the Apple TV again</description><sort_order>7</sort_order></event>
+	</events>
+	<conditionals>
+		<conditional>
+			<id>0</id>
+			<name>BOOL_AWAKE</name>
+			<type>BOOL</type>
+			<condition_statement>Apple TV is awake</condition_statement>
+			<description>NAME Apple TV is awake is STRING</description>
+			<true_text>True</true_text>
+			<false_text>False</false_text>
+		</conditional>
+		<conditional>
+			<id>1</id>
+			<name>BOOL_CONNECTED</name>
+			<type>BOOL</type>
+			<condition_statement>Apple TV is connected</condition_statement>
+			<description>NAME Apple TV is connected is STRING</description>
+			<true_text>True</true_text>
+			<false_text>False</false_text>
+		</conditional>
+	</conditionals>
 	<proxies>
 		<proxy name="Apple TV Companion">appletv_companion</proxy>
 	</proxies>
