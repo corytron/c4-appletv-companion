@@ -54,3 +54,18 @@ Run at about 15:01 from the dev device, with the room off. The pyatv logger on t
 ## Still to run
 - K1 timing: the listeners stay registered on the dev device and log every change of the watched variables while the room is used normally.
 - K5–K11 as `edge-cases-control4.md` §7 lists them.
+
+## The v1 driver on the house (dev build 25 and its reloads, 15:54–16:09)
+
+The owner was at the TV; Room Automation was off for steps 1–2 and on for 3–6. The stock driver's `Send Menu Tap on ON` and `Send Menu Tap/Hold on OFF` were set to False before step 3 (owner, Q13).
+
+1. **Discovery from the controller:** the dynamic UDP binding's multicast query reached both Apple TVs on the LAN, so the `Apple TV Box` list filled with two boxes. The `Room` and `Apple TV Source` lists filled from `GetDevicesByC4iName` and `GET_WATCH_DEVICES`.
+2. **Pairing in our Lua:** `Pair With Apple TV` connected, the TV showed a PIN, and the PIN entered in `Pairing PIN` completed SRP-6a and M5/M6. Pair-verify followed, with the connect sequence and the state read by `FetchAttentionState`, all within a second. After each dev-loop reload the stored pairing reconnected by itself in about 3 s.
+3. **Power:** a remote sleep and wake arrived as `TVSystemStatus` 1 and 3 within milliseconds of each push. A screensaver push (2) was seen and counted as on.
+4. **Sleep → room off:** a remote sleep turned the room off 5 s later (Room Off Delay).
+5. **Wake → room on:** a remote wake turned the room on to the Apple TV about 1 s after the Awake push (the WAKE_HOLD).
+   - The first try was held back: a wake 5 s after the driver's **own** Room Off fell inside the 20 s quiet window meant for someone else's Room Off.
+   - Fixed in `atv/room.lua`: the driver's own Room Off starts no quiet window. With the fix, the wake turned the room on.
+6. **Control4 Room Off → box sleeps:** the Apple TV was put to sleep 10 s after the Room Off (Sleep At Room Off; SLEEP_GUARD), and stayed asleep. The owner saw everything turn off.
+
+**Measured on the controller (Crypto Timing, the JIT on):** X25519 key pair 1.1 ms (native), X25519 shared secret 15 ms (our Lua), Ed25519 signature 2 ms, crypto self-test 45 ms.
