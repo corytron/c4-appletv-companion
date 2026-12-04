@@ -343,8 +343,11 @@ function M.handlers.Room_Probe(params)
 		dump("ROOMVAR", C4:GetDeviceVariables(room))
 		return "ok"
 	end)
-	if watching then
-		for _, v in ipairs(WATCHED) do pcall(C4.UnregisterVariableListener, C4, watching, v) end
+	-- Unregister first, always: a reload forgets `watching` while Director
+	-- keeps the listeners, and the API asks for unregister before register.
+	for _, v in ipairs(WATCHED) do
+		if watching then pcall(C4.UnregisterVariableListener, C4, watching, v) end
+		pcall(C4.UnregisterVariableListener, C4, room, v)
 	end
 	watching = room
 	_G.OnWatchedVariableChanged = function(device, variable, value)
