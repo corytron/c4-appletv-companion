@@ -371,4 +371,22 @@ function M.handlers.Room_Lists(params)
 	try("PROJECTITEMS", function() return #(C4:GetProjectItems() or "") end)
 end
 
+-- K2 and K3 (docs/edge-cases-control4.md section 7): the two room commands
+-- from Lua. They CHANGE the room: run only when the owner has said the room
+-- is free, and put it back. SELECT_VIDEO_DEVICE {deviceid} and ROOM_OFF are
+-- Snap One sample and library practice (edge-cases-control4.md section 2),
+-- not the API reference. The watched room variables (Room Probe) log the result.
+function M.handlers.Room_Select(params)
+	local room, device = room_of(params), tonumber(params.DEVICE)
+	if not device then return say("SELECT", "refused: DEVICE (a proxy id) is required") end
+	say("SELECT", C4:GetTime(), room, device)
+	try("SELECT sent", C4.SendToDevice, C4, room, "SELECT_VIDEO_DEVICE", { deviceid = device })
+end
+
+function M.handlers.Room_Off(params)
+	local room = room_of(params)
+	say("ROOMOFF", C4:GetTime(), room)
+	try("ROOMOFF sent", C4.SendToDevice, C4, room, "ROOM_OFF", {})
+end
+
 return M
