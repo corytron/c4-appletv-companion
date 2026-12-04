@@ -127,17 +127,31 @@ describe("Apple TV Companion driver", function()
 			assert.truthy(xml:find("can never change its proxy", 1, true), "the comment gives the reason")
 		end)
 
-		it("has no connections, capabilities, events, actions, commands, conditionals or icons yet", function()
-			for _, tag in ipairs({ "connections", "capabilities", "events", "actions", "commands", "conditionals",
-				"small", "large" }) do
+		it("has no connections, capabilities, commands or icons yet (v1 has no proxy)", function()
+			for _, tag in ipairs({ "connections", "capabilities", "commands", "small", "large" }) do
 				assert.is_nil(bare:find("<" .. tag, 1, true), tag)
 			end
 		end)
 
-		it("declares Driver Version and Debug Mode, and Dev Server in development builds only", function()
+		it("declares the v1 actions, events and conditionals (docs/v1-design.md section 4)", function()
+			local actions, events, conditionals = {}, {}, {}
+			for body in bare:gmatch("<action>(.-)</action>") do actions[#actions + 1] = field(body, "name") end
+			for body in bare:gmatch("<event>(.-)</event>") do events[#events + 1] = field(body, "name") end
+			for body in bare:gmatch("<conditional>(.-)</conditional>") do
+				conditionals[#conditionals + 1] = field(body, "name")
+			end
+			assert.same({ "Pair With Apple TV", "Forget Pairing", "Reconnect Now" }, actions)
+			assert.same({ "Apple TV Woke", "Apple TV Slept", "Turned Room On", "Turned Room Off", "Put Apple TV To Sleep",
+				"Woke Apple TV", "Connection Lost", "Pairing Needed" }, events)
+			assert.same({ "BOOL_AWAKE", "BOOL_CONNECTED" }, conditionals)
+		end)
+
+		it("declares the v1 properties, and Dev Server in development builds only", function()
 			local names = {}
 			for body in bare:gmatch("<property>(.-)</property>") do names[#names + 1] = field(body, "name") end
-			assert.same({ "Driver Version", "Debug Mode", "Dev Server" }, names)
+			assert.same({ "Driver Version", "Status", "Power", "Last Action", "Apple TV Found", "Apple TV Box",
+				"Pairing PIN", "Address", "Room", "Apple TV Source", "Room Automation", "Switch From Another Source",
+				"Room Off Delay (s)", "Sleep At Room Off", "Wake On Room Select", "Debug Mode", "Dev Server" }, names)
 			local block = xml:match("<!%-%- DEV%-ONLY BEGIN.-<!%-%- DEV%-ONLY END %-%->")
 			assert.truthy(block and block:find("<name>Dev Server</name>", 1, true))
 		end)

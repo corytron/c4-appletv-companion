@@ -173,7 +173,7 @@ Based on edge-cases-control4 §4, simplified for one room per driver:
 - **Events:** `Apple TV Woke`, `Apple TV Slept`, `Turned Room On`, `Turned Room Off`, `Put Apple TV To Sleep`, `Woke Apple TV`, `Connection Lost`, `Pairing Needed`.
 - **Variables:** `POWER_STATE` (STRING), `AWAKE` (BOOL), `CONNECTED` (BOOL).
 - **Conditionals:** `Apple TV is awake`, `Apple TV is connected`.
-- **No proxy in v1.** B adds one.
+- **No proxy in this driver, ever:** an update cannot add a proxy (Fundamentals 14/_2, [research/volume-routing.md](research/volume-routing.md)). B (#13) is either the zero-code binding of the stock driver's 7001 AUDIO_VOLUME output in the room's Video Volume slot (test VR1) or a separate `avswitch` driver that sends volume through this one.
 
 ## 5. Control4 guidelines
 
