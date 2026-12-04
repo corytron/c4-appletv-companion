@@ -310,4 +310,65 @@ function M.handlers.Crypto_Probe()
 	say("END")
 end
 
+-- Room probes (docs/edge-cases-control4.md section 7, K1 and K4), read-only:
+-- they read a room's variables, watch them, and ask the room for its source
+-- lists; they select nothing and turn nothing on or off. ROOM defaults to the
+-- room that holds this driver (C4:RoomGetId, API 22_miscellaneous/_33).
+local WATCHED = { 1000, 1001, 1002, 1008, 1010, 1026, 1027, 1030 }
+local watching = nil
+
+local function room_of(params)
+	return tonumber(params and params.ROOM) or C4:RoomGetId()
+end
+
+local function dump(prefix, value, depth)
+	depth = depth or 0
+	if type(value) ~= "table" or depth > 3 then
+		say(prefix, tostring(value))
+		return
+	end
+	local keys = {}
+	for k in pairs(value) do keys[#keys + 1] = k end
+	table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+	for _, k in ipairs(keys) do dump(prefix .. "." .. tostring(k), value[k], depth + 1) end
+end
+
+-- K1: every variable of the room (API 22_miscellaneous/_12-GetDeviceVariables),
+-- then a listener on the room variables the contract names (API
+-- 36_variable, RegisterVariableListener; the callback fires once at once).
+function M.handlers.Room_Probe(params)
+	local room = room_of(params)
+	say("ROOM", room)
+	try("ROOMVARS", function()
+		dump("ROOMVAR", C4:GetDeviceVariables(room))
+		return "ok"
+	end)
+	if watching then
+		for _, v in ipairs(WATCHED) do pcall(C4.UnregisterVariableListener, C4, watching, v) end
+	end
+	watching = room
+	_G.OnWatchedVariableChanged = function(device, variable, value)
+		say("WATCH", C4:GetTime(), device, variable, value)
+	end
+	for _, v in ipairs(WATCHED) do try("LISTEN " .. v, C4.RegisterVariableListener, C4, room, v) end
+end
+
+function M.handlers.Room_Unwatch()
+	if not watching then return say("UNWATCH", "nothing watched") end
+	for _, v in ipairs(WATCHED) do try("UNLISTEN " .. v, C4.UnregisterVariableListener, C4, watching, v) end
+	watching = nil
+end
+
+-- K4: what the room answers to the two list requests Snap One's library sends
+-- (LIB global/msp.lua); read-only on the room.
+function M.handlers.Room_Lists(params)
+	local room = room_of(params)
+	for _, cmd in ipairs({ "GET_WATCH_DEVICES", "GET_LISTEN_DEVICES" }) do
+		local ok, r = pcall(C4.SendToDevice, C4, room, cmd, {})
+		say("LIST", cmd, ok, type(r))
+		if ok then dump("LIST " .. cmd, r) end
+	end
+	try("PROJECTITEMS", function() return #(C4:GetProjectItems() or "") end)
+end
+
 return M
