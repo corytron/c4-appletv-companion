@@ -1,0 +1,50 @@
+# Ported from corytron/c4-awolvision-driver@99368f3 .github/ISSUE_TEMPLATE/feature_request.yml.
+name: Feature request
+description: Something the driver should do, or do differently
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a personal project with no roadmap (CONTRIBUTING.md); a request is
+        welcome and may stay open for a while. The driver is a companion: Control4's
+        stock Apple TV driver keeps navigation, apps and voice, so requests for those
+        belong there for now (replacing the stock driver is a later option, not
+        chosen). Out of reach by design: anything that needs the internet or an Apple
+        account, IR, and relying on HDMI CEC. Automations belong in Control4
+        programming: the driver reports what the Apple TV does and acts on a room only
+        as its settings allow. If your request is one of these, say why it matters to
+        you anyway. A security problem is not a feature request: see SECURITY.md.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The situation in your home and what you cannot do today (in Composer, on a Navigator, from a keypad, in programming, with the Apple TV's own remote).
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How it could work
+      description: What the driver should do and where it shows up (a property, an action, a command, an event, a variable, programming, a Navigator). If it means the driver acting on its own (turning a room on or off, waking or sleeping the Apple TV, switching sources, creating or removing devices, changing programming), say so; that needs a written contract under docs/ first (CONTRIBUTING.md).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Power state (awake, asleep, screensaver)
+        - Turning the room on and off
+        - Volume through the Apple TV
+        - Pairing and finding the Apple TV on the network
+        - Working beside the stock Apple TV driver
+        - Composer properties, actions, programming and texts
+        - The manual and the documentation
+        - Build, tests and tooling
+        - Other
+  - type: checkboxes
+    id: hardware
+    attributes:
+      label: Hardware and help
+      options:
+        - label: I can test a build on my own controller and Apple TV and report back.
+        - label: I would like to implement this myself (we agree the approach first).

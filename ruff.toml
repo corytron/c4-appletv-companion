@@ -1,0 +1,12 @@
+# Python lint for tools/ (docs/cicd-gitops-design.md). Run: ruff check tools; ruff format --check tools
+# Ported from corytron/c4-awolvision-driver@99368f3 ruff.toml.
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "I", "B"]
+
+[lint.isort]
+# The pyatv prototype under tools/proto/ (VM only) imports pyatv, which the
+# checks never install: ruff sorts it as a third-party import without it.
+known-third-party = ["pyatv"]

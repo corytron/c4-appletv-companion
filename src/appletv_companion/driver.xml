@@ -1,0 +1,74 @@
+<devicedata>
+	<!-- Ported from corytron/c4-awolvision-driver@33f0eb4
+	     src/awol_projector/driver.xml (that project's scaffold driver, the
+	     skeleton docs/scaffold-design.md section 4 asks for), with this
+	     driver's names. -->
+	<copyright>Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0 (see LICENSE). Not affiliated with Apple or Snap One.</copyright>
+	<!-- The manufacturer says "community" and the creator names this
+	     repository, so Composer's driver search never shows this driver as
+	     Apple's or as Control4's own Apple TV driver, which stays installed
+	     beside it (docs/design.md). -->
+	<creator>c4-appletv-companion</creator>
+	<manufacturer>corytron (community)</manufacturer>
+	<name>Apple TV Companion</name>
+	<model>Apple TV Companion</model>
+	<created>12/04/2026 12:00 PM</created>
+	<modified>12/04/2026 12:00 PM</modified>
+	<!-- tools/build.sh stamps the git commit count here in the staged copy. -->
+	<version>1</version>
+	<control>lua_gen</control>
+	<!-- Lower case: Composer's driver search shows the Control word only for
+	     a value it knows, and every value it knows is lower case (the AWOL
+	     project's finding, its #43). -->
+	<controlmethod>ip</controlmethod>
+	<driver>DriverWorks</driver>
+	<!-- The scaffold: a combo driver, its own UI in Composer and no Control4
+	     proxy [verified: Fundamentals 5_important_concepts_and_terminology/
+	     _2.5-COMBODRIVER.md: the combo element and a proxy entry naming the
+	     driver itself]. Whether the companion takes a proxy, and which, is
+	     the v1 contract's to decide (#2, docs/design.md): a released driver
+	     can never change its proxy, so the choice waits for that contract. No
+	     icons, connections, capabilities, actions or events yet. -->
+	<combo>true</combo>
+	<!-- 3.3.0 is a stand-in, the floor of the owner's Hue, Modern Forms and
+	     AWOL drivers; the v1 contract replaces it with the minimum it picks
+	     and justifies. The element is documented as a top-level devicedata
+	     tag giving the minimum OS for an automatic driver update [verified:
+	     Fundamentals 14_updating_released_drivers/_1-UPDATINGRELEASEDDRIVERS.md];
+	     what it does for a manual install is not documented. -->
+	<minimum_os_version>3.3.0</minimum_os_version>
+	<config>
+		<script jit="1" file="driver.lua"/>
+		<documentation file="www/documentation.html"/>
+		<properties>
+			<property>
+				<name>Driver Version</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Debug Mode</name>
+				<type>LIST</type>
+				<items>
+					<item>Off</item>
+					<item>On</item>
+				</items>
+				<default>Off</default>
+				<readonly>false</readonly>
+			</property>
+			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
+				 builds (docs/dev-loop.md); development builds keep it. -->
+			<property>
+				<name>Dev Server</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+			</property>
+			<!-- DEV-ONLY END -->
+		</properties>
+	</config>
+	<proxies>
+		<proxy name="Apple TV Companion">appletv_companion</proxy>
+	</proxies>
+</devicedata>

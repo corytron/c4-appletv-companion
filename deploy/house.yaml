@@ -1,0 +1,16 @@
+# Desired state of the house installation. This file is the source of truth;
+# a GitHub Deployment on the environment "house" is the observed state;
+# .github/workflows/drift.yml opens one issue labelled "deploy" when they differ.
+# docs/cicd-gitops-design.md, section 6. Flat key: value lines only.
+# Ported from corytron/c4-awolvision-driver@99368f3 deploy/house.yaml.
+# release: none with build: none is the start state: no release of this driver
+# is meant to be installed yet (the Apple TV runs only Control4's stock driver),
+# and with no install recorded the drift workflow opens no issue. The pull
+# request that installs the first release or prerelease sets both (release: v1.0
+# or v1.0-beta.1, build: the build number its package carries, which Composer
+# shows as Driver Version); drivers: names the release's packages without .c4z.
+environment: house
+release: none
+build: none
+drivers: appletv_companion
+debug_mode: Off

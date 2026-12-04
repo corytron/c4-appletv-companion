@@ -4,5 +4,6 @@ luacov.*.out
 .DS_Store
 __pycache__/
 .venv/
+**/devkey.lua
 # Private notes, captures and pairing credentials: never tracked.
 local/
