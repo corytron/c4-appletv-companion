@@ -11,15 +11,13 @@
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) ·
 [Code of conduct](CODE_OF_CONDUCT.md) · [License](LICENSE) and [notice](NOTICE)
 
-> **Beta: version 1.0 is being tested.** Its prereleases, `1.0-beta.N`, are
-> on the [Releases page](https://github.com/corytron/c4-appletv-companion/releases),
-> marked **Pre-release**, for testers who know Control4; there is no 1.0
-> release yet. The driver has run on the author's controller (OS 3.4.3) with
-> an Apple TV 4K (3rd generation) on tvOS 27.2.1; what has and has not been
-> seen on hardware is at the end of the
-> [manual](src/appletv_companion/www/documentation.html), and
-> [`docs/status.md`](docs/status.md) says where the work stands. Try it on a
-> test system first and keep a Composer backup.
+> **1.0 "Juliette" is released.** Get it from the
+> [Releases page](https://github.com/corytron/c4-appletv-companion/releases/latest).
+> It runs on the author's controller (OS 3.4.3) with an Apple TV 4K (3rd
+> generation) on tvOS 27.2.1; what has and has not been seen on hardware is at
+> the end of the [manual](src/appletv_companion/www/documentation.html), and
+> [`docs/status.md`](docs/status.md) says where the work stands. OS 4.x has
+> not been tried yet. Keep a Composer backup before you install it.
 
 A Control4 DriverWorks driver that runs **beside Control4's stock Apple TV
 driver** and adds what the stock driver lacks: the Apple TV's real power
@@ -159,8 +157,8 @@ the details.
 
 The releases are on the
 [Releases page](https://github.com/corytron/c4-appletv-companion/releases).
-Until 1.0 is released, there are only prereleases for testers (below); after
-that, the newest release, marked **Latest**, is the one to install.
+The newest release, marked **Latest**, is the one to install. Prereleases for
+testers (below) may come before a later version.
 
 ### What a release contains
 
@@ -209,10 +207,10 @@ not install it, and report it ([SECURITY.md](SECURITY.md)).
 ### Prereleases
 
 Prereleases for testers (`X.Y-beta.N`) are on the same Releases page,
-marked **Pre-release**, and come before 1.0. They are never **Latest** and
-their tags never move. Their notes say how to install one, how to go back
-(before 1.0, to the stock Apple TV driver on its own; the manual's
-"Removing the companion" lists the steps), and how to report with the
+marked **Pre-release**, and come before the version they test. They are
+never **Latest** and their tags never move. Their notes say how to install
+one, how to go back (to the latest release; the manual's "Removing the
+companion" lists how to remove the driver entirely), and how to report with the
 [Beta feedback form](https://github.com/corytron/c4-appletv-companion/issues/new?template=beta-feedback.yml).
 
 ## Install in Composer Pro

@@ -14,6 +14,10 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Changed
+- The manual and the README describe 1.0 as released, no longer as a beta
+  (#30).
+
 ## 1.0 "Juliette", build 40 (2026-12-04)
 
 ### Added
