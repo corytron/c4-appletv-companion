@@ -137,7 +137,7 @@
 				<type>RANGED_INTEGER</type>
 				<minimum>0</minimum>
 				<maximum>300</maximum>
-				<default>5</default>
+				<default>2</default>
 				<readonly>false</readonly>
 				<tooltip>Seconds between the Apple TV going to sleep and the room turning off; a wake in between cancels it</tooltip>
 			</property>

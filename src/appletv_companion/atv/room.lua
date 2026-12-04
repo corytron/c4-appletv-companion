@@ -17,6 +17,14 @@
 --                       "reconnect"  the first reading after a reconnect of
 --                                    the same running driver (N10, L4)
 --                       "push"       a state the box pushed
+--                       "early"      an early sign of a wake (state "awake"):
+--                                    an event the box pushes about 4 s
+--                                    before its Awake (atv/app.lua routes
+--                                    SupportedActions and TopShelfItems
+--                                    here while the box is asleep). It
+--                                    changes no power state, variable or
+--                                    event; it may turn the room on (the
+--                                    Wake rule below)
 --                       "lost"       the connection dropped (state ignored):
 --                                    power shows Unknown (F3)
 --                     A "push" while no connection is known counts as the
@@ -33,7 +41,7 @@
 --                     keeps the previous one.
 --   r:snapshot()      a copy of the state, for Status rows and the specs
 --                     (power, connected, selected, on_atv, the settings,
---                     pending = { hold, room_off, box_sleep, verify },
+--                     pending = { hold, room_off, box_sleep, verify, confirm },
 --                     wake_cause "control4" | "other" of the last pushed
 --                     wake, wake_wanted, paused_ms, unknown_pushes, ...)
 --   r:stop()          every pending action dropped (said in Last Action when
@@ -44,7 +52,8 @@
 --                        nothing is sent, events and variables still fire
 --                        (EC4 D1, §5 rule 11)
 --   switch_from_other    Switch From Another Source, default false (Q8)
---   room_off_delay_s     Room Off Delay (s), 0 to 300, default 5 (Q9)
+--   room_off_delay_s     Room Off Delay (s), 0 to 300, default 2 (Q9; owner,
+--                        2026-12-04: 2 s, was 5)
 --   sleep_at_room_off    Sleep At Room Off, default true (Q10)
 --   wake_on_room_select  Wake On Room Select, default true (Q13)
 --   proxy_id             the stock Apple TV's media_player proxy id, the value
@@ -79,9 +88,33 @@
 --     CONNECT_QUIET_MS after a connect (G4), and the room is off (R1), or on
 --     another source with Switch From Another Source = Yes and no media
 --     scene (R2, R7); never when it is already on the Apple TV (R3). Linked
---     rooms are acted on anyway (Q15, R6). The select waits WAKE_HOLD_MS for
---     the wake to hold (S5, F1); any change of the room meanwhile cancels it
---     (C7).
+--     rooms are acted on anyway (Q15, R6). The select goes at once
+--     (WAKE_HOLD_MS is 0, below); with a hold, a sleep or any change of the
+--     room meanwhile cancels it (S5, F1, C7).
+--   Early wake (#19, owner 2026-12-04: the room came on too late): the box
+--     pushes SupportedActions about 4 s before its Awake at a remote wake
+--     (the house, tvOS 27.2.1: 16:07:10.676 → 16:07:14.589, 15:59:37.337 →
+--     15:59:41.346). An "early" sign while the box is asleep, at least
+--     EARLY_WAKE_MIN_ASLEEP_MS after it fell asleep (a sleep's own burst
+--     comes ~1 s before and ~15 ms after its Asleep), turns the room on at
+--     once under the same guards as a pushed wake (never on a first reading,
+--     never a wake of Control4's, the quiet windows, Room Automation, R1 to
+--     R7). Apple TV Woke, POWER_STATE and AWAKE still wait for the real
+--     push: they report what the box reports, and programming keyed on them
+--     keeps one event per wake. One automatic room-on per wake: an Awake
+--     within C4_WAKE_WINDOW_MS of an early sign that acted is that sign's
+--     wake and selects nothing again (EC4 §2.3); a later one is a new wake.
+--     One early sign acts per sleep: after one that no Awake followed, the
+--     box's events are not taken for a wake again until it next falls
+--     asleep (no flapping room). If no Awake comes within EARLY_WAKE_CONFIRM_MS,
+--     the box is still known asleep, the room is still on the Apple TV and
+--     no one changed the room since, the room is turned off again (Last
+--     Action says why); any change of the room by someone else, a lost
+--     connection or Room Automation Off ends that check and leaves the room
+--     as it is. An early sign while a room off after a sleep is pending
+--     (a Room Off Delay longer than EARLY_WAKE_MIN_ASLEEP_MS) holds the
+--     room on the same way (S3), and the check turns it off if no Awake
+--     comes.
 --   Sleep (a pushed On → Off): the event "Apple TV Slept" fires. If the room
 --     is on the Apple TV, it is turned off after Room Off Delay, only if the
 --     box is still asleep and the room still on the Apple TV then (S1, S4,
@@ -123,7 +156,15 @@ local room = {}
 local R = {}
 R.__index = R
 
-room.WAKE_HOLD_MS = 1000         -- EC4 §3: the wake must hold this long before a select
+-- EC4 §3's hold before a select on a pushed wake (#19: 0, act at once; it was
+-- 1 s). It let a quick sleep cancel the select (S5, F1), but the box pushes
+-- one clean edge per wake and per sleep (hardware T6), its Awake comes ~5 s
+-- after the button so a sleep within 1 s of it is a person's new choice, and
+-- that sleep still turns the room off after Room Off Delay. Kept as a
+-- constant: a value above 0 arms the hold again.
+room.WAKE_HOLD_MS = 0
+room.EARLY_WAKE_MIN_ASLEEP_MS = 2000  -- #19: a sleep's own SupportedActions come within ~15 ms of its Asleep
+room.EARLY_WAKE_CONFIRM_MS = 10000    -- #19: the Awake came 3.9 to 4.0 s after the sign (remote), ~3.8 s (our Wake)
 room.C4_WAKE_WINDOW_MS = 20000   -- EC4 C3, ECA G5; our Wake is pushed ~5.2 s later, the stock Menu tap's ~6 s
 room.ROOM_OFF_QUIET_MS = 20000   -- EC4 C4: no wake turns the room on this soon after a Room Off
 room.CONNECT_QUIET_MS = 20000    -- ECA G4
@@ -132,7 +173,7 @@ room.SLEEP_GUARD_MS = 5000       -- EC4 C1: after a Room Off, before the box is 
 room.CAP_ACTIONS = 4             -- EC4 F2
 room.CAP_WINDOW_MS = 600000
 room.CAP_PAUSE_MS = 1800000
-room.ROOM_OFF_DELAY_DEFAULT_S = 5   -- owner Q9
+room.ROOM_OFF_DELAY_DEFAULT_S = 2   -- owner Q9 (2026-12-04, #19: 2 s, was 5)
 room.ROOM_OFF_DELAY_MAX_S = 300
 room.ID_MAX = 2147483647
 
@@ -234,7 +275,11 @@ function room.new(opts)
 	self.known = nil           -- the last known class, "on" or "off", kept across a lost connection (N10)
 	self.connected = false
 	self.pending_origin = nil  -- "first" or "reconnect" until a connection's first known reading
-	self.slots = {}            -- armed timers: hold, room_off, box_sleep, verify
+	self.slots = {}            -- armed timers: hold, room_off, box_sleep, verify, confirm
+	self.asleep_at = nil       -- when the box was last seen to fall asleep (the early sign's 2 s)
+	self.early = nil           -- an early wake waiting for its Awake: { kept = true } when it held a room off
+	self.early_spent = false   -- an early sign acted during this sleep: no other one acts in it
+	self.early_at = nil        -- when one last acted: an Awake soon after is its wake (one room-on per wake)
 	self.published = {}        -- the variables as last set
 	self.actions_at = {}       -- times of automatic room commands (F2)
 	self.unknown_pushes = 0
@@ -376,6 +421,7 @@ function R:drop_pending(why)
 	if self:disarm("hold") then dropped[#dropped + 1] = "the room on" end
 	if self:disarm("room_off") then dropped[#dropped + 1] = "the room off" end
 	if self:disarm("box_sleep") then dropped[#dropped + 1] = "the Apple TV's sleep" end
+	if self:end_early() then dropped[#dropped + 1] = "the check that the Apple TV woke" end
 	if #dropped > 0 then
 		self:say("Dropped " .. table.concat(dropped, " and ") .. ": " .. why)
 	end
@@ -383,7 +429,7 @@ end
 
 -- The box ------------------------------------------------------------------------
 
-local ORIGINS = { first = true, reconnect = true, push = true, lost = true }
+local ORIGINS = { first = true, reconnect = true, push = true, early = true, lost = true }
 
 function R:on_power(state, origin)
 	if not ORIGINS[origin] then
@@ -397,6 +443,10 @@ function R:on_power(state, origin)
 	state = type(state) == "string" and state:lower() or "unknown"
 	if not CLASS[state] then state = "unknown" end
 	local now = self:now()
+	if origin == "early" then
+		if CLASS[state] == "on" then self:early_sign(now) end
+		return true
+	end
 	if origin ~= "push" or not self.connected then
 		if origin == "push" then
 			origin = self.known and "reconnect" or "first"
@@ -431,6 +481,9 @@ function R:lost()
 	if was and self:disarm("hold") then
 		self:say("Room left off: the connection to the Apple TV dropped before the room was turned on")
 	end
+	if self:end_early() then
+		self:say("Room left as it is: the connection to the Apple TV dropped before its wake was confirmed")
+	end
 end
 
 -- A first reading (G1, L2): shown, nothing acts, except a wake the room
@@ -439,10 +492,12 @@ function R:reading(state, now)
 	self:set_power(state)
 	self.known = CLASS[state]
 	self:disarm("hold")
+	self:end_early()
 	if self.known == "on" then
 		self.wake_pending = false
 		self:disarm("room_off")
 	else
+		self.asleep_at, self.early_spent = now, false
 		self.sleep_pending = false
 		self:wake_if_wanted(now)
 	end
@@ -488,33 +543,33 @@ end
 local AUTOMATION_OFF = "Room Automation is Off"
 local ALREADY_ON = "the room is already on the Apple TV"
 
--- Why a wake right now must not turn the room on, or nil. The first three
--- attribute the wake to Control4 (snapshot().wake_cause = "control4", EC4
--- §4.4's WAKE_CAUSE); the quiet windows do not.
+-- Why a wake right now must not turn the room on, or nil; and the wake's
+-- cause. The first three attribute the wake to Control4 ("control4", EC4
+-- §4.4's WAKE_CAUSE, snapshot().wake_cause); the quiet windows do not
+-- ("other").
 function R:wake_guard(now)
 	local W = room.C4_WAKE_WINDOW_MS
-	self.wake_cause = "control4"
 	if within(self.wake_sent_at, now, W) then
-		return "the Apple TV woke for Control4 (this driver woke it)"
+		return "the Apple TV woke for Control4 (this driver woke it)", "control4"
 	end
 	if within(self.sleep_sent_at, now, W) then
-		return "the Apple TV woke for Control4 (just after this driver put it to sleep)"
+		return "the Apple TV woke for Control4 (just after this driver put it to sleep)", "control4"
 	end
 	if within(self.atv_selected_at, now, W) then
-		return "the Apple TV woke for Control4 (the room had just selected it)"
+		return "the Apple TV woke for Control4 (the room had just selected it)", "control4"
 	end
-	self.wake_cause = "other"
 	if within(self.quiet_at, now, room.ROOM_OFF_QUIET_MS) then
-		return "the Apple TV woke within " .. seconds(room.ROOM_OFF_QUIET_MS) .. " of " .. self.quiet_why
+		return "the Apple TV woke within " .. seconds(room.ROOM_OFF_QUIET_MS) .. " of " .. self.quiet_why, "other"
 	end
 	if within(self.connected_at, now, room.CONNECT_QUIET_MS) then
-		return "the Apple TV woke within " .. seconds(room.CONNECT_QUIET_MS) .. " of connecting to it"
+		return "the Apple TV woke within " .. seconds(room.CONNECT_QUIET_MS) .. " of connecting to it", "other"
 	end
-	return nil
+	return nil, "other"
 end
 
--- Whether a select may go now; nil and the reason when not.
-function R:select_check()
+-- Whether a select may go now; nil and the reason when not. `early`: on an
+-- early sign, while the box still shows asleep.
+function R:select_check(early)
 	local cfg = self.cfg
 	if not cfg.automation then return nil, AUTOMATION_OFF end
 	if not cfg.proxy_id then return nil, "no Apple TV device is set" end
@@ -524,29 +579,100 @@ function R:select_check()
 		if not cfg.switch_from_other then return nil, "the room is on another source" end
 		if self.media_scene then return nil, "a media scene is active in the room" end
 	end
-	if self:box() ~= "on" then return nil, "the Apple TV is not awake" end
+	if not early and self:box() ~= "on" then return nil, "the Apple TV is not awake" end
 	return true
+end
+
+-- The reason a wake must not turn the room on, or nil: Automation Off and R3
+-- first, then a guard, then the rest. `early` as select_check's.
+function R:wake_refusal(now, early)
+	local guard, cause = self:wake_guard(now)
+	local ok, why = self:select_check(early)
+	if guard and (ok or (why ~= AUTOMATION_OFF and why ~= ALREADY_ON)) then
+		ok, why = nil, guard
+	end
+	return (not ok) and why or nil, cause
 end
 
 function R:awake(now)
 	self:fire(room.EVENTS.WOKE)
 	self.wake_pending = false
 	self.want_wake_until = nil
-	if self:disarm("room_off") then
+	local early = self.early
+	self:end_early()
+	local same = within(self.early_at, now, room.C4_WAKE_WINDOW_MS)
+	self.early_at = nil
+	if self:disarm("room_off") or (early and early.kept) then
 		self:say("Room left on: the Apple TV woke again before the room was turned off")
 		return
 	end
-	-- The reason said: Automation Off and R3 first, then a guard, then the rest.
-	local guard = self:wake_guard(now)
-	local ok, why = self:select_check()
-	if guard and (ok or (why ~= AUTOMATION_OFF and why ~= ALREADY_ON)) then
-		ok, why = nil, guard
+	local why, cause = self:wake_refusal(now)
+	self.wake_cause = cause
+	if same then
+		-- One automatic room-on per wake (EC4 §2.3): its early sign had one.
+		if early then
+			self.log.info("room: the Apple TV's wake confirms its early sign")
+		else
+			self:say("Room left as it is: this wake's early sign was acted on already")
+		end
+		return
 	end
-	if not ok then
+	if why then
 		self:say("Room left as it is: " .. why)
 		return
 	end
-	self:arm("hold", room.WAKE_HOLD_MS, R.hold_due)
+	if room.WAKE_HOLD_MS > 0 then
+		self:arm("hold", room.WAKE_HOLD_MS, R.hold_due)
+	else
+		self:hold_due()
+	end
+end
+
+-- An early sign of a wake (#19): the box still shows asleep. Silent when it
+-- does nothing: the real Awake follows within seconds and says why.
+function R:early_sign(now)
+	if self.pending_origin ~= nil or self:box() ~= "off" or self.early_spent then return end
+	if self.asleep_at == nil or now - self.asleep_at < room.EARLY_WAKE_MIN_ASLEEP_MS then return end
+	if not self.cfg.automation then return end
+	if self.slots.room_off and self:on_atv() then
+		-- S3 ahead of time: the room off after the sleep waits for the Awake.
+		self:disarm("room_off")
+		self:start_early({ kept = true })
+		self:say("Room left on: the Apple TV is waking (an early sign); it turns off in "
+			.. seconds(room.EARLY_WAKE_CONFIRM_MS) .. " if no wake follows")
+		return
+	end
+	local why = self:wake_refusal(now, true)
+	if why then
+		self.log.debug("room: an early sign of a wake, not acted on: %s", why)
+		return
+	end
+	self:start_early({})
+	self:room_command("select", "select_room", "the Apple TV is waking (an early sign, before it reports the wake)")
+end
+
+function R:start_early(entry)
+	self.early, self.early_spent, self.early_at = entry, true, self:now()
+	self:arm("confirm", room.EARLY_WAKE_CONFIRM_MS, R.confirm_due)
+end
+
+-- Ends a pending early wake's check; true when there was one.
+function R:end_early()
+	self.early = nil
+	return self:disarm("confirm")
+end
+
+-- No Awake within EARLY_WAKE_CONFIRM_MS of the early sign.
+function R:confirm_due()
+	local early = self.early
+	self.early = nil
+	if not (early and self.cfg.automation) or self:box() ~= "off" then return end
+	if not self:on_atv() then
+		self.log.info("room: no wake followed the early sign; the room is not on the Apple TV")
+		return
+	end
+	self:room_command("off", "room_off", early.kept and "the Apple TV went to sleep"
+		or ("the Apple TV did not wake within " .. seconds(room.EARLY_WAKE_CONFIRM_MS) .. " of its early sign"))
 end
 
 function R:hold_due()
@@ -560,6 +686,8 @@ end
 
 function R:asleep(now, how)
 	self:fire(room.EVENTS.SLEPT)
+	self.asleep_at, self.early_spent = now, false
+	self:end_early()
 	self.sleep_pending = false
 	if self:disarm("hold") then
 		self:say("Room left off: the Apple TV went back to sleep")
@@ -739,6 +867,9 @@ function R:room_changed(old, new, now)
 			self:say("Turned the room off: " .. v.why)
 		end
 	end
+	if not ours and self:end_early() then
+		self.log.info("room: the room changed after an early wake; it is left as it is")
+	end
 	if (new == 0 or was_atv) and not ours then
 		-- C4: a person's Room Off wins (a Room Off, or leaving the Apple TV, made
 		-- by someone else). Not this driver's own Room Off after a sleep: a wake
@@ -839,6 +970,8 @@ function R:snapshot()
 		pending = pending,
 		wake_wanted = self:wake_wanted(now),
 		wake_cause = self.wake_cause, -- the last pushed wake's: "control4", "other", or nil before one
+		early = self.early ~= nil,     -- an early wake waits for its Awake (#19)
+		early_spent = self.early_spent,
 		paused_ms = (self.paused_until and self.paused_until > now) and (self.paused_until - now) or 0,
 		unknown_pushes = self.unknown_pushes,
 		stopped = self.stopped == true,

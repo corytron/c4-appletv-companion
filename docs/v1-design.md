@@ -7,7 +7,7 @@ Status: contract, 2026-12-04, branch `feature/2-v1-power` (PR #11). It builds on
 1. **Pairs** with one Apple TV over the Companion protocol: a Composer action starts pair-setup, the TV shows a PIN, the dealer types it into a property, and the driver stores its long-term keys in persisted data (`C4:PersistSetValue`), never in a property.
 2. **Finds the box by identity** (`rpMRtID`) with one-shot mDNS queries. The address and port are a cache, and an `Address` property is a fallback only for networks without multicast (design §3.3).
 3. **Holds one encrypted Companion session** per box: pair-verify, `_systemInfo` with a static `_i`, `_sessionStart`, `_interest` for `SystemStatus` and `TVSystemStatus`, `FetchAttentionState`. Power comes from the pushes (state 1 asleep; 2 screensaver, 3 awake and 4 idle count as on). While awake, a liveness `FetchAttentionState` goes out every 15 s (owner, Q16); nothing is sent while asleep.
-4. **Drives one room** (one driver per box and per room, Q3), by the rules of design §3 item 4 and §4. Wake turns the room on only if it is off. Sleep turns it off after 5 s, only if the Apple TV is still its source. Room Off puts the box to sleep. A room selecting the Apple TV wakes it. The first reading after a connect never acts. Commands never repeat. A person's Room Off wins.
+4. **Drives one room** (one driver per box and per room, Q3), by the rules of design §3 item 4 and §4. Wake turns the room on only if it is off, at once, and already at the wake's early sign (#19, below). Sleep turns it off after 2 s (owner, 2026-12-04, #19; 5 s before), only if the Apple TV is still its source. Room Off puts the box to sleep. A room selecting the Apple TV wakes it. The first reading after a connect never acts. Commands never repeat. A person's Room Off wins.
 5. **Shows its state** in Composer (status properties), and gives programming events, variables and conditionals for everything it does automatically, whether or not automation is on (edge-cases-control4 §4).
 
 ## 2. Platform facts every module relies on (measured on the house controller, OS 3.4.3)
@@ -31,6 +31,7 @@ Status: contract, 2026-12-04, branch `feature/2-v1-power` (PR #11). It builds on
 - **Apple TV (tvOS 27.2.1):**
   - `FetchAttentionState` is answered, even while asleep.
   - Sleep is pushed about 0.2 s after a Companion Sleep. Wake is pushed about 5 s after the button press or the Companion Wake.
+  - At a remote wake the box pushes `SupportedActions` (and `TopShelfItems`) about 4 s **before** the Awake push (the driver log of 2026-12-04: 16:07:10.676 → 16:07:14.589, 15:59:37.337 → 15:59:41.346); after a Companion Wake, `SupportedActions` about 1.2 s after the command and the Awake about 5 s after it. At a sleep, `SupportedActions` come about 1 s before the Asleep push and again within about 15 ms after it.
   - The connection survives sleep, and connecting to an asleep box does not wake it.
   - The stock driver's Menu tap on ON wakes the box, and Room Off leaves it awake.
 
@@ -116,12 +117,24 @@ All modules sit under `src/appletv_companion/atv/` (`require "atv.<name>"`) as p
 ### 3.5 Room: agent **R**
 
 - `atv/room.lua`: the rules of §1 item 4 as a pure state machine. Its inputs are:
-  - `on_power(state, origin)`, where origin is `push`, `first` (first reading after a connect) or `reconnect`
+  - `on_power(state, origin)`, where origin is `push`, `first` (first reading after a connect), `reconnect`, `early` (an early sign of a wake, #19) or `lost`
   - `on_room_variable(var, value)`
   - `on_settings(t)`
 
   Its outputs go through an injected `actions`: `select_room()`, `room_off()`, `sleep_box()`, `wake_box()`, `fire_event(name)`, `set_variable(name, value)`, `last_action(text)`, plus injected `timers` and `clock`. It implements the guards of edge-cases-control4 §2–§3 and edge-cases-appletv §3 (G1–G9, R1–R6, S1–S6, C1–C5, L1–L11) as they apply with the owner's decisions. Every case a spec covers names its row.
 - `atv/store.lua`: credentials and the last identity, address and port in `C4:PersistSetValue` / `PersistGetValue` under one key, versioned. It also provides a redactor for the dev loop (`devloop.set_redactor`) that removes `ltsk` and session keys from any log line.
+
+#### Early wake (#19, owner 2026-12-04)
+
+The room came on too late after a Siri Remote wake: about 6 s after the button (the Awake push ~5 s, then the 1 s `WAKE_HOLD`). Now:
+
+- `atv/app.lua` routes `SupportedActions` and `TopShelfItems` to the room as `on_power("awake", "early")` only while the connection's last reading shows the box asleep; `atv/companion.lua` does not change its power state for them.
+- `atv/room.lua` takes an early sign as a wake only after the box has been asleep at least `EARLY_WAKE_MIN_ASLEEP_MS` (2 s; a sleep's own burst follows its Asleep within ~15 ms), once per sleep, under every guard of a pushed wake (Room Automation, R1–R7, never on a first reading, never a wake of Control4's, the quiet windows), and selects at once.
+- `Apple TV Woke`, `POWER_STATE` and `AWAKE` still change only at the real push: they report what the box reports, and programming keyed on them keeps one event per wake. `Turned Room On` fires when the room follows, so it can come before `Apple TV Woke`.
+- One automatic room-on per wake: an Awake within 20 s (`C4_WAKE_WINDOW_MS`) of an early sign that acted selects nothing again.
+- No Awake within `EARLY_WAKE_CONFIRM_MS` (10 s): if the box is still known asleep, the room is still on the Apple TV and nobody changed the room since, the room is turned off again (Last Action: "the Apple TV did not wake within 10 s of its early sign"). A person's change of the room, a lost connection or Room Automation Off ends the check and leaves the room as it is. After such a sign, no other early sign acts until the box falls asleep again.
+- An early sign while a room off after a sleep is pending (a Room Off Delay over 2 s) keeps the room on as a wake would (S3), and the check turns it off if no Awake comes.
+- `WAKE_HOLD_MS` is 0 for an ordinary pushed wake: it let a quick sleep cancel a select (S5, F1), but the box pushes one clean edge per wake and per sleep (hardware T6), and a sleep right after a wake still turns the room off after Room Off Delay.
 
 ### 3.6 Test infrastructure: agent **T**
 
@@ -154,7 +167,7 @@ Based on edge-cases-control4 §4, simplified for one room per driver:
   - `Room`: `DEVICE_SELECTOR` of rooms, single.
   - `Room Automation`: Off / On, default **Off**.
   - `Switch From Another Source`: No / Yes, default No.
-  - `Room Off Delay (s)`: 0–300, default **5**.
+  - `Room Off Delay (s)`: 0–300, default **2** (owner, 2026-12-04, #19; 5 before).
   - `Sleep At Room Off`: Off / On, default On.
   - `Wake On Room Select`: Off / On, default On; the stock driver's Menu taps must be off.
   - `Address`: fallback only.
