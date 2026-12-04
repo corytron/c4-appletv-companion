@@ -1,3 +1,3 @@
 # VM-only prototype. srptools 2.x breaks pyatv 0.18.0's pairing on Python 3.14.
 pyatv==0.18.0
-srptools<2
+srptools<3
