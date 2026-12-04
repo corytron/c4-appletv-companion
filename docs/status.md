@@ -4,7 +4,7 @@ The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**v1 built and proven on the house (2026-12-04); 1.0-beta.1 "Juliette" is being cut.**
+**1.0-beta.1 "Juliette" (build 30) runs on the house since 2026-12-04.**
 The v1 driver (#2, pull request #11, contract [`v1-design.md`](v1-design.md))
 pairs with the Apple TV over the Companion protocol in its own Lua, finds it by
 mDNS, follows its power by push and drives one room. It ran on the house as a
@@ -16,9 +16,10 @@ through the Apple TV is #13 ([`research/volume-routing.md`](research/volume-rout
 
 ## What runs on the house
 
-- **A development build of this driver** on the dev loop (device 9010,
-  Room Automation on), until 1.0-beta.1 is installed in its place.
-  `deploy/house.yaml` still reads `release: none`.
+- **v1.0-beta.1, build 30** (device 9010, Room Automation on), installed in
+  place over the development build on 2026-12-04; settings and pairing
+  carried over. `deploy/house.yaml` and the recorded deployment agree
+  (`tools/deploy.py status`: in sync). The dev loop has ended.
 - **The stock driver's Menu taps** (`Send Menu Tap on ON`, `Send Menu
   Tap/Hold on OFF`) set to False on 2026-12-04, as the owner decided (Q13).
 - **Controller:** OS 3.4.3 (the Hue project's diagnostics of 2026-10-26),
