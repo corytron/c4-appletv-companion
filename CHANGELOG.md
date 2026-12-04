@@ -15,15 +15,25 @@ listed; what a prerelease brought is in the release that follows it.
 ## Unreleased
 
 ### Added
-- A first, empty driver, `appletv_companion.c4z`, listed in Composer as
-  **Apple TV Companion**: it shows its Driver Version and a Debug Mode
-  setting, and its Documentation tab says that it is not ready for use. It
-  does not talk to an Apple TV yet (#1).
-- The design the driver will be built to: it runs beside Control4's stock
-  Apple TV driver, finds the Apple TV on the local network by its identity,
-  pairs with it once and follows its real power state over Apple's Companion
-  protocol; the corner cases on the Apple TV and the Control4 side that
-  decide when it may turn a room on or off; and what it needs set on the
-  Apple TV (Allow Access: Everyone on the Same Network) and on the stock
-  driver (Send Menu Tap on ON and Send Menu Tap/Hold on OFF switched off)
-  (#2).
+- **Apple TV Companion**, `appletv_companion.c4z`: a driver that runs beside
+  Control4's own Apple TV driver and knows the Apple TV's real power state,
+  read from the Apple TV itself over the local network (#1, #2).
+- It finds the Apple TV by itself (mDNS, no address to type; an Address
+  setting remains for networks that block multicast) and pairs with it once:
+  run Pair With Apple TV and type the PIN the TV shows into Pairing PIN. The
+  keys stay on the controller, encrypted; nothing goes to the internet (#2).
+- It follows the Apple TV's power the moment it changes (asleep, awake, or
+  screensaver, which counts as on), shown in Power and as the variables
+  POWER_STATE, AWAKE and CONNECTED, with events and conditionals for
+  programming (#2).
+- With Room Automation on, for the one room you pick: waking the Apple TV
+  with its remote turns the room on to the Apple TV if the room is off;
+  putting it to sleep turns the room off 5 s later if the Apple TV is still
+  the room's source; turning the room off in Control4 puts the Apple TV to
+  sleep 5 s later; selecting the Apple TV in the room wakes it. A person's
+  Room Off always wins, and the driver never acts on the first reading after
+  it connects (#2).
+- Requirements: Control4 OS 3.4.1 or later (tested on 3.4.3); on the Apple
+  TV, Settings, AirPlay and HomeKit, Allow Access set to Everyone on the Same
+  Network; on Control4's Apple TV driver, Send Menu Tap on ON and Send Menu
+  Tap/Hold on OFF set to False (#2).

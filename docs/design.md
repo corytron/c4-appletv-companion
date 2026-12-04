@@ -43,7 +43,7 @@ Sources and the verified/inferred marks are in the research notes (`docs/researc
 - **Q7** Sleep After: allowed (not Never); the room turns off when the box falls asleep.
 - **Q8** A wake turns the room on only when the room is off; never switches away from another source.
 - **Q9** Sleep → room off only while the Apple TV is still the source, after 5 s (dealer setting 0–300 s; owner changed it from 10 s the same day).
-- **Q10** Control4 Room Off → our driver puts the box to sleep (after the delay, if no room uses it). **Q10b** Switching the room to another source does not sleep the box.
+- **Q10** Control4 Room Off → our driver puts the box to sleep 5 s later (owner, 2026-12-04), if no room uses it by then. **Q10b** Switching the room to another source does not sleep the box.
 - **Q11** Screensaver counts as on.
 - **Q12** Audio goes to the AVR only. **B is in scope:** while the Apple TV is the room's source, Control4's volume goes through the Apple TV (Companion HID volume), if tomorrow's test shows it reaches the AVR.
 - **Q13** The stock driver's `Send Menu Tap on ON` and `Send Menu Tap/Hold on OFF` **must be off** (documented as an installation requirement); our driver wakes the box when the room selects the Apple TV. They are turned off when our driver is installed, not before (until then the Menu tap is what wakes the box). Cost, accepted: with our driver down, selecting the Apple TV no longer wakes it, and Room Off no longer backs out of playback.

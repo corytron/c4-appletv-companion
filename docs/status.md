@@ -4,30 +4,23 @@ The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**Researched and being scaffolded on 2026-12-04; nothing to install yet.**
-The repository `corytron/c4-appletv-companion` was created on 2026-12-04.
-The same day the v1 research landed (#2, pull request #4): the edge cases on
-both sides, the Companion protocol at the wire level and the crypto's
-feasibility on the controller; the owner answered the contract's questions
-(#3, recorded in [`design.md`](design.md), section 4); and the first
-hardware session ran with the pyatv prototype on the VM
-([`research/hardware-2026-12-04.md`](research/hardware-2026-12-04.md)). The
-scaffold port (#1, contract [`scaffold-design.md`](scaffold-design.md)) is
-setting the repository up with the process and tooling of the author's Hue
-driver, ported through his AWOL projector driver: one check script for this
-machine and CI, the four required CI jobs, attested releases from `main`,
-the house's desired state in [`deploy/house.yaml`](../deploy/house.yaml),
-the changelog, the link check, the dev loop and the Windows session's
-Composer automation. At its end the repository becomes public under the
-Apache License 2.0. The driver in `src/appletv_companion/` is a skeleton
-that proves that pipeline (Driver Version and Debug Mode properties, the
-dev-loop hook, a Documentation tab that says the driver is not ready). There
-is no release, and no build of this driver has run on a controller.
+**v1 built and proven on the house (2026-12-04); 1.0-beta.1 "Juliette" is being cut.**
+The v1 driver (#2, pull request #11, contract [`v1-design.md`](v1-design.md))
+pairs with the Apple TV over the Companion protocol in its own Lua, finds it by
+mDNS, follows its power by push and drives one room. It ran on the house as a
+development build (device 9010 in the Apple TV's room, dev builds 11 to 25 on
+the dev loop) and every automation was confirmed with the owner at the TV
+([`research/controller-probes-2026-12-04.md`](research/controller-probes-2026-12-04.md),
+last section). The scaffold (#1) is merged and the repository is public. Volume
+through the Apple TV is #13 ([`research/volume-routing.md`](research/volume-routing.md)).
 
 ## What runs on the house
 
-- **Nothing of this project.** `deploy/house.yaml` reads `release: none`
-  and `build: none`, and no deployment is recorded.
+- **A development build of this driver** on the dev loop (device 9010,
+  Room Automation on), until 1.0-beta.1 is installed in its place.
+  `deploy/house.yaml` still reads `release: none`.
+- **The stock driver's Menu taps** (`Send Menu Tap on ON`, `Send Menu
+  Tap/Hold on OFF`) set to False on 2026-12-04, as the owner decided (Q13).
 - **Controller:** OS 3.4.3 (the Hue project's diagnostics of 2026-10-26),
   managed with Composer Pro 3.4.2 on the Windows machine.
 - **The Apple TV:** an Apple TV 4K (3rd generation, `AppleTV14,1`) on tvOS
