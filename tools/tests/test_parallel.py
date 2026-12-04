@@ -273,6 +273,153 @@ class BustedFiles(TreeCase):
         )
 
 
+LUAROCKS_PATH_OUTPUT = (
+    "export LUA_PATH='./?.lua;/usr/local/share/lua/5.1/?.lua;/home/u/.luarocks/share/lua/5.1/?.lua'\n"
+    "export LUA_CPATH='./?.so;/usr/local/lib/lua/5.1/?.so;/home/u/.luarocks/lib/lua/5.1/?.so'\n"
+    "export PATH='/home/u/.luarocks/bin:/usr/bin'\n"
+)
+
+
+class LuarocksEnv(unittest.TestCase):
+    def test_takes_the_lua_paths_of_luarocks_path_and_leaves_path_alone(self):
+        seen = []
+
+        def runner(command, env=None):
+            seen.append((command, env))
+            return parallel.Result(0, LUAROCKS_PATH_OUTPUT)
+
+        environ = {"PATH": "/usr/bin", "HOME": "/home/u"}
+        env = parallel.luarocks_env(environ, runner)
+        self.assertEqual(
+            env["LUA_PATH"], "./?.lua;/usr/local/share/lua/5.1/?.lua;/home/u/.luarocks/share/lua/5.1/?.lua"
+        )
+        self.assertEqual(env["LUA_CPATH"], "./?.so;/usr/local/lib/lua/5.1/?.so;/home/u/.luarocks/lib/lua/5.1/?.so")
+        self.assertEqual((env["PATH"], env["HOME"]), ("/usr/bin", "/home/u"))
+        self.assertEqual(environ, {"PATH": "/usr/bin", "HOME": "/home/u"}, "the caller's mapping is not changed")
+        self.assertEqual(seen, [(["luarocks", "--local", "--lua-version=5.1", "path"], environ)])
+
+    def test_reads_shell_quoting_and_versioned_names(self):
+        output = (
+            "export LUA_PATH='/it'\\''s/?.lua'\nexport LUA_PATH_5_4='/x/?.lua'\nWarning: noise\nexport LUA_INIT='@x'\n"
+        )
+        env = parallel.luarocks_env({}, lambda command, env=None: parallel.Result(0, output))
+        self.assertEqual(env, {"LUA_PATH": "/it's/?.lua", "LUA_PATH_5_4": "/x/?.lua"})
+
+    def test_without_luarocks_or_when_it_fails_the_environment_stays(self):
+        def missing(command, env=None):
+            raise parallel.UsageError("luarocks is not installed (not found on PATH)")
+
+        self.assertEqual(parallel.luarocks_env({"A": "1"}, missing), {"A": "1"})
+        failing = lambda command, env=None: parallel.Result(1, LUAROCKS_PATH_OUTPUT)  # noqa: E731
+        self.assertEqual(parallel.luarocks_env({"A": "1"}, failing), {"A": "1"})
+
+
+class RequireLuaModules(unittest.TestCase):
+    NOT_FOUND = "module 'openssl' not found:\n\tno field package.preload['openssl']\n\tno file './openssl.lua'\n"
+
+    def test_a_module_that_loads_passes_in_the_given_environment(self):
+        seen = []
+
+        def runner(command, env=None):
+            seen.append((command, env))
+            return parallel.Result(0, "")
+
+        parallel.require_lua_modules(["openssl", "a.b_c"], {"LUA_CPATH": "x"}, runner)
+        self.assertEqual([command[:2] for command, _ in seen], [["lua5.1", "-e"], ["lua5.1", "-e"]])
+        self.assertIn('pcall(require, "openssl")', seen[0][0][2])
+        self.assertIn('pcall(require, "a.b_c")', seen[1][0][2])
+        self.assertEqual(seen[0][1], {"LUA_CPATH": "x"})
+
+    def test_a_module_that_does_not_load_is_one_line_with_how_to_fix_it(self):
+        runner = lambda command, env=None: parallel.Result(1, self.NOT_FOUND)  # noqa: E731
+        with self.assertRaises(parallel.UsageError) as raised:
+            parallel.require_lua_modules(["openssl"], {}, runner)
+        message = str(raised.exception)
+        self.assertEqual(
+            message,
+            "require \"openssl\" fails under lua5.1 (module 'openssl' not found): run tools/setup-checks.sh, "
+            "which installs lua-openssl 0.8.5 into ~/.luarocks (docs/v1-design.md, section 3.6)",
+        )
+        self.assertNotIn("\n", message)
+        with self.assertRaises(parallel.UsageError) as raised:
+            parallel.require_lua_modules(["lfs"], {}, lambda command, env=None: parallel.Result(1, ""))
+        self.assertIn('require "lfs" fails under lua5.1 (exit 1): install that rock', str(raised.exception))
+
+    def test_only_module_names_reach_lua(self):
+        def runner(command, env=None):
+            raise AssertionError("ran %r" % command)
+
+        for name in ('x") os.exit(0) --', "", "1abc", "a..b", "a.", "a b"):
+            with self.subTest(name=name), self.assertRaises(parallel.UsageError):
+                parallel.require_lua_modules([name], {}, runner)
+
+
+class BustedEnvironment(TreeCase):
+    SUMMARY = "+\n1 success / 0 failures / 0 errors / 0 pending : 0.01 seconds\n"
+
+    def setUp(self):
+        super().setUp()
+        self.write("spec/a_spec.lua", "")
+        self.spec = os.path.join(self.root, "spec")
+        self.calls = []
+
+    def runner(self, require_ok=True):
+        def run(command, env=None):
+            self.calls.append((command[0], env))
+            if command[0] == "luarocks":
+                return parallel.Result(0, LUAROCKS_PATH_OUTPUT)
+            if command[0] == "lua5.1":
+                return parallel.Result(0 if require_ok else 1, "" if require_ok else RequireLuaModules.NOT_FOUND)
+            return parallel.Result(0, self.SUMMARY)
+
+        return run
+
+    def test_busted_runs_with_the_luarocks_paths_after_the_modules_load(self):
+        out = io.StringIO()
+        code = parallel.cmd_busted(
+            [self.spec], 2, out, requires=["openssl"], environ={"HOME": "/h"}, runner=self.runner()
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual([name for name, _ in self.calls], ["luarocks", "lua5.1", "busted"])
+        for name, env in self.calls[1:]:
+            self.assertTrue(env["LUA_CPATH"].endswith("/home/u/.luarocks/lib/lua/5.1/?.so"), name)
+            self.assertEqual(env["HOME"], "/h")
+        self.assertIn("1 success / 0 failures", out.getvalue())
+
+    def test_a_module_that_does_not_load_runs_no_spec(self):
+        with self.assertRaises(parallel.UsageError):
+            parallel.cmd_busted([self.spec], 2, io.StringIO(), requires=["openssl"], runner=self.runner(False))
+        self.assertEqual([name for name, _ in self.calls], ["luarocks", "lua5.1"])
+
+    def test_main_passes_each_require(self):
+        with mock.patch.object(parallel, "cmd_busted", return_value=0) as cmd:
+            self.assertEqual(parallel.main(["busted", "--require", "openssl", "--require", "bit", "tests"]), 0)
+        self.assertEqual(cmd.call_args.kwargs["requires"], ["openssl", "bit"])
+        self.assertEqual(cmd.call_args.args[0], ["tests"])
+        with mock.patch.object(parallel, "cmd_busted", return_value=0) as cmd:
+            parallel.main(["busted"])
+        self.assertEqual(cmd.call_args.kwargs["requires"], [])
+
+
+@unittest.skipUnless(shutil.which("lua5.1"), "lua5.1 is not installed")
+class RealRequire(TreeCase):
+    def test_a_builtin_module_loads_and_a_missing_one_says_how_to_fix_it(self):
+        parallel.require_lua_modules(["string"], dict(os.environ))
+        with self.assertRaises(parallel.UsageError) as raised:
+            parallel.require_lua_modules(["no_such_module_of_test_parallel"], dict(os.environ))
+        self.assertIn("(module 'no_such_module_of_test_parallel' not found)", str(raised.exception))
+
+    @unittest.skipUnless(HAVE_BUSTED, "busted is not installed")
+    def test_the_command_fails_with_one_line_and_runs_nothing(self):
+        self.write("spec/a_spec.lua", 'describe("a", function() it("passes", function() end) end)\n')
+        code, out, err = self.run_in_root(
+            sys.executable, "-I", SCRIPT, "busted", "--require", "no_such_module_of_test_parallel", "spec"
+        )
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err.count("\n"), 1, err)
+        self.assertTrue(err.startswith('parallel.py: error: require "no_such_module_of_test_parallel" fails'), err)
+
+
 @unittest.skipUnless(HAVE_BUSTED, "busted is not installed")
 class RealBusted(TreeCase):
     def setUp(self):

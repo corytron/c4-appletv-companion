@@ -17,7 +17,11 @@
 #   lua-lint     luacheck src tests tools (tools/parallel.py luacheck: shards of files
 #                on every core, the output of one luacheck run)
 #   lua-test     busted tests (tools/parallel.py busted: one busted a spec file on every
-#                core, then busted's total)
+#                core, then busted's total), with the Lua paths of `luarocks --local
+#                --lua-version=5.1 path` in busted's environment, so lua-openssl 0.8.5
+#                installed for the user by tools/setup-checks.sh loads as on the controller
+#                (docs/v1-design.md, section 3.6); when `require "openssl"` fails, the check
+#                fails at once with one line that says how to fix it
 #   lua-limits   python3 tools/lua_limits.py: no function of a Lua file under src/ has more
 #                than 180 locals or 50 upvalues (luac5.1 -p -l -l; Lua 5.1 stops at 200 and 60;
 #                the tool's own description says why)
@@ -77,7 +81,7 @@ usage() {
 tools_for() {
 	case "$1" in
 		lua-lint) echo luacheck python3 ;;
-		lua-test) echo busted python3 ;;
+		lua-test) echo busted lua5.1 python3 ;;
 		lua-limits) echo luac5.1 python3 ;;
 		shell) echo shellcheck ;;
 		python-lint) echo ruff ;;
@@ -101,7 +105,7 @@ check_lua_lint() {
 }
 
 check_lua_test() {
-	run python3 -I tools/parallel.py busted tests
+	run python3 -I tools/parallel.py busted --require openssl tests
 }
 
 check_lua_limits() {
