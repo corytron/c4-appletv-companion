@@ -151,6 +151,11 @@ if devloop then
 			devloop.start(host)
 		end
 	end
+	-- The driver's development commands (atv/devcmds.lua, dev builds only),
+	-- reachable only through a signed devctl.py `run`; handed over at every
+	-- load, a reload's included (docs/dev-loop.md, "Development commands").
+	local devcmds = optional("atv.devcmds")
+	devloop.set_signed_commands(devcmds and devcmds.handlers or nil)
 end
 
 -- Lifecycle ----------------------------------------------------------------

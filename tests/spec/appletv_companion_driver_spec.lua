@@ -80,6 +80,9 @@ local function stub_devloop()
 	function stub.stop()
 		stub.calls[#stub.calls + 1] = { "stop" }
 	end
+	function stub.set_signed_commands(handlers)
+		stub.signed = handlers
+	end
 	return stub
 end
 
