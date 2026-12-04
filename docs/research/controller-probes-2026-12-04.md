@@ -1,0 +1,49 @@
+# Controller probes, 2026-12-04 (dev build 11, the dev loop)
+
+Run on the house controller through the dev loop's signed development commands (`src/appletv_companion/atv/devcmds.lua`: `Crypto Probe`, `Room Probe`, `Room Lists`). All of them are read-only. The raw log stays in `build/dev/` on the VM. Below, device ids are the placeholders of `docs/scaffold-design.md` §2 (room 9100, the stock driver's proxy 9002).
+
+## Platform (P1)
+
+- **OS 3.4.3**, `_VERSION` Lua 5.1, **LuaJIT 2.1** (x86) with the **JIT on**.
+- `bit` is present with `arshift, band, bnot, bor, bswap, bxor, lshift, rol, ror, rshift, tobit, tohex` (LuaBitOp semantics: `bxor(0xffffffff, 1)` = -2). `bit32` is absent.
+- Calibration (P15): checksum 102607 in **170 ms** with the JIT and 1781 ms without it. The VM's plain Lua takes 190–205 ms. **So pure Lua on this controller, JIT on, runs about as fast as plain Lua on the VM**, and the VM benchmarks of `crypto-feasibility.md` §6 hold as they are.
+
+## Crypto (P2–P14), against the expectations of `crypto-feasibility.md` §9
+
+| Probe | Result | Verdict |
+|---|---|---|
+| P2 | `SHA512`=64 among 22 digests | name `SHA512` |
+| P3 | SHA-512 of "abc" matches the RFC vector. Binary input works with `data_encoding = "NONE"` and with `HEX` (same digest). Binary output is 64 bytes. | **native SHA-512** |
+| P4 | RFC 4231 TC1 and TC6 match; a key with NUL bytes in HEX matches | **native HMAC-SHA512** |
+| P5 | An empty key is refused ("The value of the key parameter is invalid"). 64 zero bytes work. HKDF-SHA512 over `C4:HMAC` matches the expected `0e03…3ba2`. | **HKDF in our Lua over C4:HMAC; an empty salt is passed as 64 zero bytes** (identical by RFC 2104) |
+| P6, P7 | `C4:GetSupportedCiphers` lists `ChaCha20` (iv 16) and `ChaCha20-Poly1305` (iv 12). The ChaCha20 keystream matches RFC 8439 §2.4.2. | native ChaCha20 through `C4:Encrypt` |
+| P8 | lua-openssl **0.8.5**. Modules `bn, cipher, digest, hmac, pkey, random` present; `kdf, mac, srp, ec, rsa, dh, ssl` absent. | as documented |
+| P9 | `bn.powmod` correct (Fermat check on the 3072-bit prime). **About 220 ms per 3072-bit modexp.** | **native SRP-6a maths** |
+| P10 | Ed25519 private key import, public key, and `digest.signInit(nil, k):sign` all match RFC 8032 TEST 1; verify is true. A tampered signature makes `verify` raise instead of returning false. `pkey.sign` refuses (invalid digest type). | **native Ed25519**; a raise during verify counts as failure |
+| P11 | X25519 private key import, and its public key, match RFC 7748 §6.1. `pkey.derive` fails ("An unknown error occurred"). | X25519 **public key native; the shared secret in our Lua** |
+| P12 | `chacha20-poly1305` through `cipher.encrypt_new`/`decrypt_new` with `ctrl(16/17)` tag get/set: the ciphertext and tag match. Decryption works. **A tampered tag makes `final()` return nil instead of raising.** | **native AEAD for the pairing messages (no AAD)**; nil from `final()` counts as failure |
+| P13 | Data passed as AAD is enciphered as plaintext (length 12), so the RFC 8439 §2.8.2 vector does not match. Raw `chacha20` through lua-openssl matches. | **no native AEAD with AAD** (lua-openssl < 0.9.2): the session frames use native ChaCha20 with **Poly1305 in our Lua** |
+| P14 | `openssl.random(32)` works; `C4:UUID("RANDOM")` gives v4 UUIDs | `openssl.random` for keys and salts |
+
+**Result:** the Companion client is feasible on OS 3.4.3 with little of our own crypto. Two primitives are ours: the X25519 shared secret (tens of ms, once per connect) and Poly1305 (cheap, `bit` is present). Everything else is native: SHA-512, HMAC, HKDF over HMAC, Ed25519, SRP's modexp, ChaCha20, the pairing AEAD, and the random source. Run these probes again on an OS 4.x controller before claiming OS 4 support (`crypto-feasibility.md` §9).
+
+## Room (K1, K4 of `edge-cases-control4.md` §7), read-only
+
+- **K1.** `C4:GetDeviceVariables(room)` answers with every room variable (id, name, type, value, hidden, readonly). The house room confirms the ids:
+  - 1000 CURRENT_SELECTED_DEVICE (0 while off)
+  - 1001 CURRENT_AUDIO_DEVICE, 1002 CURRENT_VIDEO_DEVICE
+  - 1003 AUDIO_VOLUME_DEVICE, 1004 VIDEO_VOLUME_DEVICE
+  - 1008 CURRENT_VIDEO_PATH
+  - 1010 POWER_STATE, 1011 CURRENT_VOLUME
+  - 1015 CURRENT_VOLUME_DEVICE_ID
+  - 1023 VOLUME_IS_LINKED, 1024 LINKED_ROOM_LIST, 1026 ROOMOFF_IS_LINKED, 1027 SELECTIONS_LINKED
+  - 1030 MEDIA_SCENE_ACTIVE, 1038 CURRENT_VIDEO_AUDIO_DEVICE
+
+  `C4:RegisterVariableListener(room, v)` succeeds for each, and `OnWatchedVariableChanged` fires once at once with the current value, as documented.
+- **K4.** `C4:SendToDevice(room, "GET_WATCH_DEVICES", {})` **returns** an XML string, `<sources><source><id>PROXY</id><type>HDMI</type></source>…</sources>`. That is the room's Watch list with proxy ids, and the stock driver's proxy (9002) is in it. `GET_LISTEN_DEVICES` returns the Listen list the same way. **So a driver can find every room in which the Apple TV is a video source**, which `edge-cases-control4.md` R4 had marked as not possible with documented calls. Treat it as Snap One library practice, not documented API, verified on 3.4.3. `C4:GetProjectItems()` answers too, about 1.1 MB, so it is too big to parse routinely.
+
+## Still to run
+
+- K2/K3: `SELECT_VIDEO_DEVICE` and `ROOM_OFF` from Lua. They change the room, so they run only when the owner says the room is free.
+- K1 timing: the listeners stay registered on the dev device and log every change of the watched variables while the room is used normally.
+- K5–K11 as `edge-cases-control4.md` §7 lists them.
