@@ -1,9 +1,11 @@
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">
 <html>
 <head>
-<!-- Ported from corytron/c4-awolvision-driver@33f0eb4
-     src/awol_projector/www/documentation.html (that project's scaffold
-     manual): the layout and style kept, the text this driver's. -->
+<!-- The owner's manual of the Apple TV Companion driver (the Documentation
+     tab). Its layout and style follow the owner's Hue and AWOL manuals. The
+     texts quoted in it (Status, Last Action, the lists) are those of
+     atv/app.lua and atv/room.lua; the rules are docs/v1-design.md's, with the
+     owner's decisions of docs/design.md section 4. Keep them in step. -->
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <title>Apple TV Companion driver - documentation</title>
@@ -11,41 +13,335 @@
 body { font-family: "Segoe UI", Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.45; color: #222; background: #fff; margin: 16px 24px; max-width: 900px; }
 h1 { font-size: 22px; margin: 0 0 4px 0; }
 h2 { font-size: 17px; margin: 26px 0 8px 0; padding-bottom: 3px; border-bottom: 1px solid #c8c8c8; }
+h3 { font-size: 15px; margin: 18px 0 6px 0; }
 p { margin: 8px 0; }
-ul { margin: 6px 0 10px 0; }
+ul, ol { margin: 6px 0 10px 0; }
 li { margin: 3px 0; }
 table { border-collapse: collapse; margin: 10px 0 16px 0; }
 th, td { border: 1px solid #b8b8b8; padding: 4px 8px; vertical-align: top; text-align: left; }
 th { background: #ececec; }
 code { font-family: Consolas, "Courier New", monospace; font-size: 13px; background: #f2f2f2; padding: 0 3px; }
 .note { background: #f6f6ea; border: 1px solid #d8d8c0; padding: 6px 10px; margin: 10px 0; }
+.subtitle { color: #555; margin: 0 0 14px 0; }
+.toc li { margin: 2px 0; }
 .caption { font-size: 12px; color: #555; margin: 18px 0 0 0; }
 </style>
 </head>
 <body>
 
 <h1>Apple TV Companion</h1>
+<p class="subtitle">Follows an Apple TV's real power state, read from the Apple TV itself over the home network, and runs one Control4 room with it: the Apple TV wakes, the room comes on with the Apple TV as its source; the Apple TV goes to sleep, the room turns off; the room is turned off in Control4, the Apple TV goes to sleep. It runs <b>beside</b> Control4's own Apple TV driver, which keeps navigation, apps and voice. This is an independent, community-written driver: neither Apple's nor Control4's own.</p>
 
-<div class="note"><b>Not ready for use.</b> This build is the first step of a new, community-written companion driver for the Apple TV: it proves that the driver can be built, tested and packaged, and it does not talk to an Apple TV. Do not add it to a project. What the driver will do is being written down as its first contract; nothing on this page describes it yet. This is neither Apple's nor Control4's own Apple TV driver.</div>
+<div class="note"><b>Beta.</b> Version 1.0 is being tested: its <code>1.0-beta</code> prereleases are for testers who know Control4. Try it on a test system first, keep a Composer backup, and keep the way back at hand (section 11, "Removing the companion"). What has been seen on real hardware, and what has not yet, is at the end of section 12.</div>
 
-<h2>What the driver is for</h2>
-<p>The companion is meant to run <b>beside</b> the Apple TV driver a project already uses, not in its place. That driver keeps navigation and voice; the companion will add what it cannot know: whether the Apple TV is really awake or asleep, read from the box itself over the local network, and room logic built on it (the box wakes, the room comes up on the Apple TV; the box sleeps, the room turns off while the Apple TV is still its source). It will work on the local network only: no cloud service, no IR, and nothing that relies on HDMI-CEC.</p>
+<h3>Contents</h3>
+<ol class="toc">
+<li><a href="#about">What the driver does, and what it does not</a></li>
+<li><a href="#needs">What you need</a></li>
+<li><a href="#setup">Adding and pairing</a></li>
+<li><a href="#automation">How the room follows the Apple TV</a></li>
+<li><a href="#connection">The connection to the Apple TV</a></li>
+<li><a href="#properties">Properties</a></li>
+<li><a href="#actions">Actions</a></li>
+<li><a href="#programming">Programming</a></li>
+<li><a href="#troubleshooting">Troubleshooting</a></li>
+<li><a href="#privacy">Privacy and the network</a></li>
+<li><a href="#updating">Updating and removing</a></li>
+<li><a href="#limits">Limits</a></li>
+<li><a href="#changelog">Changelog</a></li>
+</ol>
 
-<h2>What this build does</h2>
-<p>Nothing that reaches an Apple TV. It has no connections, actions, events or programming, and shows no device on Navigators. Its <b>Properties</b> tab has two rows:</p>
+<h2 id="about">1. What the driver does, and what it does not</h2>
+<p>Control4's own Apple TV driver sends the Apple TV its commands, but it cannot tell whether the Apple TV is awake: the power state it shows is Control4's idea, not the Apple TV's. So waking the Apple TV with its own remote leaves the room off, and putting it to sleep leaves the room on. The Apple TV itself knows, and tells a device paired with it every change, over Apple's Companion protocol. This driver is that paired device, and it acts on the room the way a person would in Control4: by selecting the Apple TV in the room, and by Room Off.</p>
+
+<h3>What it does</h3>
+<ul>
+<li><b>Knows the Apple TV's real power state</b>: asleep or awake, with the screensaver counted as awake, pushed by the Apple TV as it changes, not polled. While the Apple TV is awake the driver checks every 15 seconds that the connection is alive; while it sleeps the driver sends it nothing.</li>
+<li><b>Turns the room on when the Apple TV wakes</b>, with the Apple TV as its video source, if the room is off. A room watching something else is left alone, unless you allow the switch (section 4).</li>
+<li><b>Turns the room off when the Apple TV goes to sleep</b>, 5 seconds later by default, if the Apple TV is still the room's source.</li>
+<li><b>Puts the Apple TV to sleep when the room is turned off</b> in Control4, 5 seconds later, unless the room selects the Apple TV again by then.</li>
+<li><b>Wakes the Apple TV when the room selects it</b>, in place of the Menu press that Control4's Apple TV driver sends for that, which interrupts what is playing (section 2).</li>
+<li><b>Gives programming</b> events, variables and conditionals for all of it, whether the automation is on or off (section 8).</li>
+<li><b>Finds the Apple TV by its identity</b>, from the Apple TV's own announcements on the network, and proves that identity cryptographically at every connection. The Apple TV may change its address: no DHCP reservation is needed.</li>
+<li><b>Says what it did and why</b> in <b>Last Action</b>, including what it decided not to do (section 9).</li>
+</ul>
+
+<h3>What it does not do</h3>
+<ul>
+<li><b>No navigation, apps, now playing or voice.</b> They stay with Control4's Apple TV driver, which stays installed and in the room, Siri and Halo voice included.</li>
+<li><b>No volume yet.</b> The room's volume goes where it went before this driver (the receiver, for example).</li>
+<li><b>One room.</b> Each device follows one Apple TV and runs one room (section 12).</li>
+<li><b>It never changes another driver's settings.</b> The two Menu tap settings of Control4's Apple TV driver are switched off by you (section 2).</li>
+<li><b>No IR and no HDMI-CEC.</b> The TV, the receiver and the switching follow from Control4's own routing when the driver selects the Apple TV or turns the room off; nothing relies on CEC.</li>
+<li><b>No internet and no Apple account</b> (section 10).</li>
+<li><b>No controls on Navigators and no connections in Composer.</b> The device works in the background; its rows, actions and programming are in Composer.</li>
+</ul>
+
+<h2 id="needs">2. What you need</h2>
+<ul>
+<li><b>Control4 OS 3.4.1 or newer</b>, and Composer Pro. The driver's cryptography uses the lua-openssl library that Control4 controllers carry from OS 3.4.1. Tested on OS 3.4.3; OS 4.x has not been tested yet. On a controller that cannot run it, <b>Status</b> says so (section 9).</li>
+<li><b>An Apple TV</b> on Ethernet or Wi-Fi, with a tvOS that speaks the Companion protocol. Tested: Apple TV 4K (3rd generation) with tvOS 27.2.1. Other models and tvOS versions have not been tested yet.</li>
+<li><b>On the Apple TV, Allow Access set to Everyone on the Same Network</b>: Settings &#9656; AirPlay and HomeKit &#9656; Allow Access (the menu's name differs a little between tvOS versions). With access limited to the people of the home, the Apple TV refuses every pairing; the driver sees that and says so instead of failing.</li>
+<li><b>The Apple TV and the controller on the same network segment, with multicast between them.</b> The driver finds the Apple TV by asking the network with mDNS (Bonjour: a question to 224.0.0.251, UDP port 5353), and the Apple TV answers. <b>Pairing needs that answer.</b> After pairing, the <b>Address</b> property is a fallback for networks that drop it (separate VLANs or subnets, multicast filtering): see section 5.</li>
+<li><b>Control4's own Apple TV driver</b> for the same Apple TV, kept installed, with its device among the room's Watch sources. Once this driver is paired and connected, set two of its properties to <code>False</code>: <b>Send Menu Tap on ON</b> and <b>Send Menu Tap/Hold on OFF</b>. Why:
+<ul>
+<li>That driver presses Menu on the Apple TV each time a room selects it, and presses Menu again at Room Off. Menu is the Apple TV's Back button: a second selection, by this driver or from another room, backs out of whatever is playing.</li>
+<li>A Menu press that reaches the Apple TV just after this driver put it to sleep wakes it again, and the wake would turn the room back on: a loop between the two drivers.</li>
+<li>With <b>Wake On Room Select</b> (On by default) this driver does what the Menu tap was for, waking the Apple TV when the room selects it, without pressing anything.</li>
+</ul>
+Switch them off only once this driver runs: until then the Menu tap is what wakes the Apple TV when the room selects it. The cost: while this driver is not running, selecting the Apple TV no longer wakes it, and Room Off no longer backs out of playback.</li>
+<li><b>Sleep After</b> on the Apple TV (Settings &#9656; General) may have any value. When the Apple TV falls asleep by its timer, the room turns off as after any other sleep, if the Apple TV is still its source.</li>
+<li>No internet access, no Apple account and no Home app setup.</li>
+</ul>
+
+<h2 id="setup">3. Adding and pairing</h2>
+<ol>
+<li><b>Install the driver.</b> In Composer Pro, <b>Driver</b> &#9656; <b>Add or Update Driver or Agent&hellip;</b>, and open <code>appletv_companion.c4z</code>.</li>
+<li><b>Add the device in the Apple TV's room.</b> In <b>System Design</b>, select the room where the Apple TV is watched. In the <b>Items</b> pane, on the <b>Search</b> tab, type <code>Apple TV Companion</code> and add <b>Apple TV Companion</b> (manufacturer <code>corytron (community)</code>). One device per Apple TV and room. Leave Control4's own Apple TV device as it is.</li>
+<li><b>Status</b> reads <code>Not paired: run the action Pair With Apple TV</code>. The driver has already asked the network for Apple TVs: <b>Apple TV Box</b> lists those that answered, each by its name, model and address, for example <code>Room A (AppleTV14&sbquo;1 at 10.0.2.180)</code>. A comma in a name shows as a similar mark, because Composer's lists use the comma to separate their items.</li>
+<li><b>Pick the Apple TV in Apple TV Box.</b> With one Apple TV on the network you may leave <code>None</code>: the driver then pairs with the only one found. With several it never guesses, and asks you to choose.</li>
+<li><b>Wake the Apple TV</b> and have its picture on the TV: the Apple TV shows the PIN on screen.</li>
+<li><b>Run Pair With Apple TV</b> on the <b>Actions</b> tab. The driver asks the network again, connects to the Apple TV and asks it to pair. <b>Status</b> follows the steps: <code>Looking for Apple TVs on the network</code>, <code>Connecting to Room A (&hellip;) to pair</code>, <code>Pairing with Room A (&hellip;): the Apple TV should show a PIN</code>, and then <code>Type the PIN that Room A (&hellip;) shows into Pairing PIN, and click Set</code>.</li>
+<li><b>Type the four digits the TV shows into Pairing PIN</b> and click <b>Set</b>, within 5 minutes. <b>Status</b> reads <code>Checking the PIN with Room A (&hellip;)</code>, then <code>Connected to Room A (&hellip;)</code>; <b>Last Action</b> reads <code>Paired with Room A (&hellip;)</code>, <b>Apple TV Found</b> names the Apple TV, and <b>Power</b> shows its state. The <b>Pairing PIN</b> row empties itself: a PIN is used once.</li>
+<li><b>Room</b>: its first item, <code>This device's room (Room A)</code>, is the room the device was added to, and the default. Pick another room only if the device sits in a different room from the one it should run.</li>
+<li><b>Apple TV Source</b>: pick Control4's Apple TV device in the list, which holds the Watch sources of that room. It is the source this driver selects when the Apple TV wakes, and the one it watches the room for.</li>
+<li><b>On Control4's Apple TV device, set Send Menu Tap on ON and Send Menu Tap/Hold on OFF to <code>False</code></b> (section 2).</li>
+<li><b>Set Room Automation to <code>On</code>.</b> Until then the driver only watches: <b>Power</b>, the events and the variables work, and nothing is turned on or off.</li>
+<li><b>Try it</b>, if you like: put the Apple TV to sleep with its remote, and the room turns off about 5 seconds later. Wake it, and the room comes on with the Apple TV about 6 seconds after the button: the Apple TV reports a wake about 5 seconds after the press, and the driver waits 1 second for the wake to hold. Turn the room off from a Navigator, and the Apple TV goes to sleep 5 seconds later.</li>
+</ol>
+<p>On the Apple TV the pairing appears as <b>Control4 Companion</b> in Settings &#9656; Remotes and Devices. The pairing keys stay on the controller, encrypted (section 10).</p>
+
+<h3>Pairing again, another Apple TV, and Forget Pairing</h3>
+<ul>
+<li>The pairing is kept through driver updates, Director restarts and controller reboots. Deleting the device loses it.</li>
+<li><b>Pair With Apple TV</b> run again pairs with the Apple TV chosen in <b>Apple TV Box</b>, or else with the one already paired; it never takes "the only one found" when another one was paired. To move the device to another Apple TV, choose that one in <b>Apple TV Box</b> and run <b>Pair With Apple TV</b>.</li>
+<li>A pairing that fails keeps the pairing the device had, and the driver connects with it again.</li>
+<li><b>Forget Pairing</b> deletes the keys from the controller and disconnects: <b>Status</b> reads <code>Not paired: run the action Pair With Apple TV</code>. Remove <b>Control4 Companion</b> on the Apple TV as well (Settings &#9656; Remotes and Devices); <b>Last Action</b> reminds you.</li>
+</ul>
+
+<h2 id="automation">4. How the room follows the Apple TV</h2>
+<p>Everything in this section needs <b>Room Automation</b> <code>On</code> and an <b>Apple TV Source</b> chosen. With Room Automation <code>Off</code> the driver sends nothing to the room or the Apple TV; <b>Power</b>, the events and the variables still report (section 8). The driver acts on its own room only, the one chosen in <b>Room</b>. Every decision, carried out or not, is one line in <b>Last Action</b> with its reason (section 9).</p>
 <table>
-<tr><th>Row</th><th>What it shows</th></tr>
-<tr><td><b>Driver Version</b></td><td>The driver's build number, for example <code>12</code>; a newer build has a higher one. A development build adds <code>-dev</code>, for example <code>12-dev</code>.</td></tr>
-<tr><td><b>Debug Mode</b></td><td><code>Off</code> (the default) or <code>On</code>. On, the driver writes its debug lines to Composer's Lua output; off, only warnings and errors.</td></tr>
+<tr><th>When</th><th>What the driver does</th><th>Unless</th></tr>
+<tr><td><b>The Apple TV wakes</b> (its remote, an iPhone, anything)</td><td>Fires <b>Apple TV Woke</b>. If the room is off, it selects the Apple TV source in the room 1 second later (the wake must hold that long), checks within 5 seconds that the room followed, and then fires <b>Turned Room On</b>. Control4 turns the TV and the receiver on as it does for any selection.</td><td>The room is on another source: it is left alone (with <b>Switch From Another Source</b> <code>Yes</code> it is switched to the Apple TV, except while a media scene is active). The room is already on the Apple TV. The wake was Control4's, or came soon after a Room Off or a connection (the guards below). The room changes during that second.</td></tr>
+<tr><td><b>The Apple TV goes to sleep</b> (its remote, its Sleep After timer, anything)</td><td>Fires <b>Apple TV Slept</b>. If the room is on the Apple TV, it turns the room off after <b>Room Off Delay (s)</b> (5 by default), checks within 5 seconds that it did, and then fires <b>Turned Room Off</b>.</td><td>The Apple TV wakes during the delay: the room stays on. The room is off or on another source: it is left alone. The room leaves the Apple TV during the delay.</td></tr>
+<tr><td><b>The room is turned off</b> while on the Apple TV (Room Off from a Navigator, a remote, a keypad or programming; not this driver's own)</td><td>With <b>Sleep At Room Off</b> <code>On</code>: 5 seconds later, if the Apple TV is awake, puts it to sleep and fires <b>Put Apple TV To Sleep</b>.</td><td>The room selects the Apple TV again within those 5 seconds. A switch of the room to another source is not a Room Off: the Apple TV is left awake.</td></tr>
+<tr><td><b>The room selects the Apple TV</b> (anyone but this driver)</td><td>With <b>Wake On Room Select</b> <code>On</code>: if the Apple TV is asleep, wakes it and fires <b>Woke Apple TV</b>. A wake caused this way never makes the driver select the room again. If the driver is not connected just then, it connects at once and wakes the Apple TV if it finds it asleep within 20 seconds.</td><td>The Apple TV is already awake.</td></tr>
+</table>
+
+<h3>The guards</h3>
+<ul>
+<li><b>The first reading never acts.</b> When the driver starts (an update, a Director restart, a controller reboot) or has just paired, what it first reads from the Apple TV is shown and nothing is done. After a reconnect, an Apple TV found asleep that was awake before is believed: <b>Apple TV Slept</b> fires and the room turns off after its delay, if still on the Apple TV. One found awake that was asleep before turns nothing on and fires nothing: it may have restarted or updated. For 20 seconds after any connection, a wake turns nothing on.</li>
+<li><b>A person's Room Off wins.</b> For 20 seconds after a Room Off, or after the room leaves the Apple TV for another source, a wake does not turn the room on. This driver's own Room Off after a sleep does not count: waking the Apple TV right after it is someone asking for the room back.</li>
+<li><b>Control4's own wakes switch nothing.</b> A wake within 20 seconds of the room selecting the Apple TV, or of this driver waking the Apple TV or putting it to sleep, is taken as Control4's, and does not turn the room on.</li>
+<li><b>No command twice.</b> A select or a Room Off is sent only when the room is not already that way, and checked within 5 seconds; a miss is said in <b>Last Action</b> and not repeated. A Wake or a Sleep is not sent again while the previous one has not shown in the Apple TV's state (up to 20 seconds).</li>
+<li><b>At most 4 automatic room changes in 10 minutes.</b> One more pauses the room automation for 30 minutes, and <b>Last Action</b> says so. It means something fights the driver: programming that does the same (below), or the stock driver's Menu taps still on.</li>
+<li><b>A lost connection</b> shows <b>Power</b> <code>Unknown</code> and drops a room-on still waiting for its second; a room-off already decided after a sleep still runs.</li>
+<li><b>Linked rooms</b> are acted on all the same: when the driver selects the Apple TV or turns its room off, Control4 applies the room links as it does for any selection or Room Off.</li>
+<li><b>Room Automation set to <code>Off</code>, or a change of Room or Apple TV Source,</b> drops whatever was pending, and <b>Last Action</b> says what was dropped.</li>
+</ul>
+
+<h3>Timings</h3>
+<table>
+<tr><th>What</th><th>How long</th><th>Set by</th></tr>
+<tr><td>From a sleep to the room off</td><td>5 seconds (0 to 300)</td><td><b>Room Off Delay (s)</b></td></tr>
+<tr><td>From a Room Off to the Apple TV asleep</td><td>5 seconds</td><td>fixed</td></tr>
+<tr><td>A wake must hold before the room is turned on</td><td>1 second</td><td>fixed</td></tr>
+<tr><td>A wake after a person's Room Off, or after a connection, turns nothing on</td><td>20 seconds</td><td>fixed</td></tr>
+<tr><td>A wake after the room selected the Apple TV, or after this driver's Wake or Sleep, is Control4's</td><td>20 seconds</td><td>fixed</td></tr>
+<tr><td>A room command is checked</td><td>within 5 seconds</td><td>fixed</td></tr>
+<tr><td>The pause after too many automatic room changes</td><td>30 minutes, after 4 in 10 minutes</td><td>fixed</td></tr>
+<tr><td>The connection check while the Apple TV is awake</td><td>every 15 seconds; nothing while asleep</td><td>fixed</td></tr>
+<tr><td>Reconnecting after a drop</td><td>15 seconds at first, then a random wait that grows to at most 5 minutes</td><td>fixed</td></tr>
+<tr><td>Waiting for the PIN</td><td>5 minutes</td><td>fixed</td></tr>
+</table>
+<p>The Apple TV itself reports a sleep within a fraction of a second, and a wake about 5 seconds after the button press or the driver's Wake.</p>
+
+<h3>The automation or programming, not both</h3>
+<p>Programming that does the same as Room Automation (a line that selects the Apple TV on a wake, turns the room off on a sleep, or puts the Apple TV to sleep at Room Off) sends each command twice, and the room may switch back and forth. Use Room Automation, or set it to <code>Off</code> and write your own programming on this driver's events (section 8), but not both.</p>
+
+<h2 id="connection">5. The connection to the Apple TV</h2>
+<ul>
+<li><b>Each connection starts with a question to the network.</b> The driver listens 3 seconds for the Apple TVs' answers, picks the paired one by its identity (never by its name or address), connects to the address and port it announces, proves the pairing both ways, and asks the Apple TV to report its power. The address and port are kept as a cache.</li>
+<li><b>The connection stays up through the Apple TV's sleep</b>, and connecting to a sleeping Apple TV does not wake it. While the Apple TV is awake the driver asks for its state every 15 seconds; two missed answers end the connection, and the driver connects again.</li>
+<li><b>Deep sleep.</b> When another Apple device answers for an Apple TV in deep sleep (a sleep proxy, which announces it without a port), the driver does not connect, since any connection would wake it: it waits and asks again.</li>
+<li><b>When the Apple TV does not answer the question</b> (a network that drops multicast), the driver tries the <b>Address</b> property, an IP address or host name, optionally with <code>:port</code> (<code>10.0.2.180</code>, or <code>10.0.2.180:49153</code>); when it is empty, the last address the Apple TV announced. The pairing proves which Apple TV answers there, so a wrong address connects to nothing: another Apple TV is refused. With <b>Address</b> in use, give the Apple TV a fixed address (a DHCP reservation).</li>
+<li><b>Reconnecting.</b> After a drop or a failed attempt the driver tries again, 15 seconds apart at first, then after a random wait that grows to at most 5 minutes. A connection that held at least 30 seconds starts that count again. It tries at once when the room selects the Apple TV, when <b>Address</b> changes, and on <b>Reconnect Now</b>.</li>
+<li><b>Refused pairing.</b> When the Apple TV refuses the pairing three times in a row (it was removed on the Apple TV, or the Apple TV was reset or replaced), or another Apple TV answers at the address three times, the driver stops trying, keeps the keys, fires <b>Pairing Needed</b> and says so in <b>Status</b>. <b>Reconnect Now</b> or a new pairing starts again.</li>
+</ul>
+
+<h2 id="properties">6. Properties</h2>
+<p>In the order Composer shows them. You set the lists, <b>Pairing PIN</b>, <b>Address</b> and the settings; the driver writes the other rows. The text rows have a <b>Set</b> button.</p>
+<table>
+<tr><th>Property</th><th>Default</th><th>What it shows or does</th></tr>
+<tr><td><b>Driver Version</b></td><td></td><td>The build number of the installed driver, for example <code>42</code>; a newer build has a higher one. A development build adds <code>-dev</code>.</td></tr>
+<tr><td><b>Status</b></td><td><code>Not paired</code></td><td>One line: paired or not, connected or not, and why not (section 9). When something is still to choose, it ends with <code>(choose the Apple TV Source)</code> or <code>(the chosen Room no longer exists)</code>.</td></tr>
+<tr><td><b>Power</b></td><td><code>Unknown</code></td><td>The Apple TV's power as it last reported it: <code>Asleep</code>, <code>Awake</code>, <code>Screensaver</code>, <code>Idle</code> (another awake state the Apple TV reports), or <code>Unknown</code> while not connected or not read yet. Screensaver and Idle count as awake.</td></tr>
+<tr><td><b>Last Action</b></td><td></td><td>The date and time and one line: what the driver last did or decided not to do, and why (section 9).</td></tr>
+<tr><td><b>Apple TV Found</b></td><td></td><td>The paired Apple TV as last found: its name, model and address, for example <code>Room A (AppleTV14&sbquo;1 at 10.0.2.180)</code>.</td></tr>
+<tr><td><b>Apple TV Box</b></td><td><code>None</code></td><td>The Apple TVs that answered on the network, for <b>Pair With Apple TV</b> (section 3). Refreshed at each search. <code>None</code>: pair with the paired one, or with the only one found.</td></tr>
+<tr><td><b>Pairing PIN</b></td><td>empty</td><td>The four digits the Apple TV shows during a pairing; type them and click <b>Set</b>. Emptied after use. A PIN typed when no pairing waits for one is ignored, and <b>Last Action</b> says so.</td></tr>
+<tr><td><b>Address</b></td><td>empty</td><td>Leave it empty: the driver finds the Apple TV by itself. Only for networks that drop multicast: the Apple TV's IP address or host name, optionally with <code>:port</code> (section 5).</td></tr>
+<tr><td><b>Room</b></td><td><code>This device's room</code></td><td>The room this driver turns on and off: the device's own room (its name in brackets) or any room of the project. One room per device. A room deleted from the project shows as <code>Room A (deleted room 9100)</code>, and nothing is acted on until you choose again.</td></tr>
+<tr><td><b>Apple TV Source</b></td><td><code>None</code></td><td>Control4's Apple TV device, from the Watch sources of the chosen room: the source this driver selects and watches for. With <code>None</code> the room is never touched. A source that is no longer in the room's Watch list shows as <code>&hellip; (not a Watch source of this room)</code>.</td></tr>
+<tr><td><b>Room Automation</b></td><td><code>Off</code></td><td><code>On</code>: the Apple TV waking turns the room on, its sleep turns the room off, and the settings below act (section 4). <code>Off</code>: nothing is sent; the events and variables work either way.</td></tr>
+<tr><td><b>Switch From Another Source</b></td><td><code>No</code></td><td><code>Yes</code>: a wake also switches a room that is watching another source to the Apple TV (not while a media scene is active). <code>No</code>: a room on another source is never switched.</td></tr>
+<tr><td><b>Room Off Delay (s)</b></td><td><code>5</code></td><td>0 to 300 seconds between the Apple TV going to sleep and the room turning off; a wake in between cancels it. 0 turns the room off at once.</td></tr>
+<tr><td><b>Sleep At Room Off</b></td><td><code>On</code></td><td><code>On</code>: when the room is turned off while on the Apple TV, the Apple TV is put to sleep 5 seconds later, unless the room selects it again by then.</td></tr>
+<tr><td><b>Wake On Room Select</b></td><td><code>On</code></td><td><code>On</code>: the driver wakes the Apple TV when the room selects it. Set the Control4 Apple TV driver's <b>Send Menu Tap on ON</b> and <b>Send Menu Tap/Hold on OFF</b> to <code>False</code> (section 2).</td></tr>
+<tr><td><b>Debug Mode</b></td><td><code>Off</code></td><td><code>On</code>: the driver writes its debug lines to the device's Lua output, for troubleshooting; <code>Off</code>: only warnings and errors. The pairing keys are never written there.</td></tr>
 </table>
 <p>A development build also shows a <b>Dev Server</b> row, for the developer's test setup; release builds do not have it.</p>
 
-<h2>Where to follow the work</h2>
-<p>The project, its plans and its issues are on GitHub: <a href="https://github.com/corytron/c4-appletv-companion">github.com/corytron/c4-appletv-companion</a>. The changes of every release are listed at the end of this page.</p>
+<h2 id="actions">7. Actions</h2>
+<table>
+<tr><th>Action</th><th>What it does</th></tr>
+<tr><td><b>Pair With Apple TV</b></td><td>Asks the network for Apple TVs, fills <b>Apple TV Box</b>, and pairs with the Apple TV chosen there, else the one already paired, else the only one found; then waits 5 minutes for <b>Pairing PIN</b> (section 3). A connection the driver had is closed for the pairing; if the pairing fails, the driver connects again with its old pairing.</td></tr>
+<tr><td><b>Forget Pairing</b></td><td>Deletes the pairing keys from the controller and disconnects. Remove <b>Control4 Companion</b> on the Apple TV too (Settings &#9656; Remotes and Devices).</td></tr>
+<tr><td><b>Reconnect Now</b></td><td>Drops the connection and connects again at once, also after the driver stopped on a refused pairing (section 5). <b>Last Action</b>: <code>Reconnecting to the Apple TV (Reconnect Now)</code>.</td></tr>
+</table>
+
+<h2 id="programming">8. Programming</h2>
+<p>The device's events, variables and conditionals are in Composer's <b>Programming</b> view under the device. They work whether <b>Room Automation</b> is on or off, so you can also leave it <code>Off</code> and build your own logic on them (section 4, "The automation or programming, not both").</p>
+
+<h3>Events</h3>
+<table>
+<tr><th>Event</th><th>Fires when</th></tr>
+<tr><td><b>Apple TV Woke</b></td><td>The Apple TV reports a wake: asleep before, awake (or screensaver, or idle) now. Not at the first reading after a start or a pairing, and not when an Apple TV found awake at a reconnect was asleep before.</td></tr>
+<tr><td><b>Apple TV Slept</b></td><td>The Apple TV reports it went to sleep, also when found asleep at a reconnect after being awake.</td></tr>
+<tr><td><b>Turned Room On</b></td><td>This driver selected the Apple TV in the room after a wake, and the room followed.</td></tr>
+<tr><td><b>Turned Room Off</b></td><td>This driver turned the room off after the Apple TV slept, and the room followed.</td></tr>
+<tr><td><b>Put Apple TV To Sleep</b></td><td>This driver put the Apple TV to sleep (after a Room Off).</td></tr>
+<tr><td><b>Woke Apple TV</b></td><td>This driver woke the Apple TV (the room selected it).</td></tr>
+<tr><td><b>Connection Lost</b></td><td>A working connection to the Apple TV ended. The driver connects again by itself (section 5).</td></tr>
+<tr><td><b>Pairing Needed</b></td><td>The driver stopped connecting because the Apple TV refuses its pairing, another Apple TV answers, or the stored pairing is incomplete: run <b>Pair With Apple TV</b>.</td></tr>
+</table>
+
+<h3>Variables</h3>
+<p>Read-only, for programming and other drivers.</p>
+<table>
+<tr><th>Variable</th><th>Type</th><th>Holds</th></tr>
+<tr><td><code>POWER_STATE</code></td><td>String</td><td><code>ASLEEP</code>, <code>AWAKE</code>, <code>SCREENSAVER</code>, <code>IDLE</code> or <code>UNKNOWN</code> (not connected, or not read yet).</td></tr>
+<tr><td><code>AWAKE</code></td><td>Boolean</td><td>True while the Apple TV is awake, in its screensaver or idle; false while asleep or unknown.</td></tr>
+<tr><td><code>CONNECTED</code></td><td>Boolean</td><td>True while the driver holds a working connection to the Apple TV.</td></tr>
+</table>
+
+<h3>Conditionals</h3>
+<table>
+<tr><th>Conditional</th><th>True when</th></tr>
+<tr><td><b>Apple TV is awake</b></td><td>The driver is connected and the Apple TV is awake, in its screensaver or idle. False while not connected.</td></tr>
+<tr><td><b>Apple TV is connected</b></td><td>The driver holds a working connection to the Apple TV.</td></tr>
+</table>
+
+<h2 id="troubleshooting">9. Troubleshooting</h2>
+
+<h3>Status texts</h3>
+<p>In the texts below, <code>&hellip;</code> stands for the Apple TV as <b>Apple TV Found</b> or <b>Apple TV Box</b> names it, or for a reason.</p>
+<table>
+<tr><th>Status</th><th>Meaning</th><th>What to do</th></tr>
+<tr><td><code>Not paired: run the action Pair With Apple TV</code></td><td>No pairing is stored: a new device, or after <b>Forget Pairing</b>.</td><td>Pair (section 3).</td></tr>
+<tr><td><code>Looking for &hellip; on the network</code>, <code>Connecting to &hellip; at 10.0.2.180</code></td><td>A connection is being made.</td><td>Nothing; it takes a few seconds.</td></tr>
+<tr><td><code>Connected to &hellip;</code></td><td>All is well; <b>Power</b> shows the Apple TV's state.</td><td>Nothing.</td></tr>
+<tr><td><code>Not connected (&hellip; was not found on the network): trying again in 15 s</code></td><td>The Apple TV did not answer the driver's question, and there was no address to try.</td><td>Check that the Apple TV has power and is on the network, on the controller's network segment. If multicast does not reach it, type its address in <b>Address</b> (section 5).</td></tr>
+<tr><td><code>Not connected (the connection was refused)</code>, <code>(no answer to the connection)</code>, <code>(the connection failed)</code>, <code>(could not connect: &hellip;)</code>, each followed by <code>: trying again in &hellip; s</code></td><td>The Apple TV did not take the connection at the address it was last seen at, or at <b>Address</b>.</td><td>Check the Apple TV's power and network. If <b>Address</b> is set, check it, or clear it.</td></tr>
+<tr><td><code>Not connected (the Apple TV closed the connection)</code>, <code>(the connection dropped)</code>, <code>(the Apple TV stopped answering)</code>, <code>(a damaged message from the Apple TV)</code></td><td>A connection ended: the Apple TV restarted, updated, lost its network, or stopped answering the 15-second check.</td><td>Nothing, if it comes back; the driver reconnects by itself. If it repeats, set <b>Debug Mode</b> <code>On</code> and report it.</td></tr>
+<tr><td><code>Not connected (a sleep proxy answers for the Apple TV, which is in deep sleep): trying again in &hellip; s</code></td><td>The Apple TV is in deep sleep, and another Apple device answers for it (section 5).</td><td>Nothing: the driver connects when the Apple TV wakes. Selecting the Apple TV in the room makes it try at once.</td></tr>
+<tr><td><code>Not connected (The Apple TV refused this driver's pairing (removed on the Apple TV?), 1 of 3): trying again in &hellip; s</code></td><td>The Apple TV did not accept the stored pairing.</td><td>Wait for the next try. If the pairing was removed on the Apple TV, pair again.</td></tr>
+<tr><td><code>The Apple TV refused this driver's pairing (removed on the Apple TV?): run Pair With Apple TV again, or Reconnect Now</code></td><td>Three refusals in a row: the pairing was removed on the Apple TV (Settings &#9656; Remotes and Devices), or the Apple TV was reset or replaced. The driver stopped trying and fired <b>Pairing Needed</b>.</td><td>Run <b>Pair With Apple TV</b> with the Apple TV awake, and type the new PIN.</td></tr>
+<tr><td><code>A different Apple TV answers at 10.0.2.181: run Pair With Apple TV again, or Reconnect Now</code></td><td>Another Apple TV answers at the address tried, usually a wrong <b>Address</b>, or an address the paired Apple TV no longer has.</td><td>Correct or clear <b>Address</b> and click <b>Reconnect Now</b>. If the Apple TV was replaced, pair with the new one.</td></tr>
+<tr><td><code>The stored pairing is incomplete: run Pair With Apple TV</code></td><td>Part of the stored pairing could not be read back.</td><td>Pair again.</td></tr>
+<tr><td><code>Pairing failed: &hellip;; run Pair With Apple TV again</code></td><td>A pairing did not complete, and there is no older pairing to go back to (the reasons below).</td><td>As the reason says, then pair again.</td></tr>
+<tr><td><code>The PIN is the four digits the Apple TV shows: type them into Pairing PIN again</code></td><td>What was typed into <b>Pairing PIN</b> is not a PIN. The pairing still waits.</td><td>Type the four digits on the TV.</td></tr>
+<tr><td><code>This controller failed the driver's crypto self-test (&hellip;): it cannot talk to the Apple TV</code></td><td>The controller lacks the cryptography the driver needs, usually an OS older than 3.4.1.</td><td>Update the controller to OS 3.4.1 or newer. If it is newer already, report it with the controller's OS version and the text in brackets.</td></tr>
+<tr><td><code>&hellip; (choose the Apple TV Source)</code></td><td><b>Room Automation</b> is <code>On</code>, but no <b>Apple TV Source</b> is chosen: nothing is acted on.</td><td>Choose it.</td></tr>
+<tr><td><code>&hellip; (the chosen Room no longer exists)</code></td><td>The room chosen in <b>Room</b> was deleted from the project.</td><td>Choose the room again.</td></tr>
+</table>
+
+<h3>When pairing does not work</h3>
+<p><b>Last Action</b> reads <code>Pairing failed: </code> and the reason:</p>
+<table>
+<tr><th>Reason</th><th>What to do</th></tr>
+<tr><td><code>Room A (&hellip;) does not allow pairing: on the Apple TV, set Settings, AirPlay and HomeKit, Allow Access to Everyone on the Same Network</code></td><td>As it says (section 2), then pair again.</td></tr>
+<tr><td><code>wrong PIN</code></td><td>Pair again: the Apple TV shows a new PIN each time.</td></tr>
+<tr><td><code>no PIN was entered within 5 min</code></td><td>Pair again and type the PIN sooner.</td></tr>
+<tr><td><code>No Apple TV found on the network</code></td><td>The Apple TV did not answer the driver's question. Check that it has power and is on the controller's network segment, and that multicast (mDNS) passes between them: pairing needs it.</td></tr>
+<tr><td><code>2 Apple TVs found: choose one in Apple TV Box</code></td><td>Choose the Apple TV in <b>Apple TV Box</b>, then pair again.</td></tr>
+<tr><td><code>The Apple TV chosen in Apple TV Box was not found on the network: choose another, or None</code></td><td>The chosen Apple TV did not answer this time. Wake it, or choose again.</td></tr>
+<tr><td><code>The paired Apple TV was not found on the network; to pair with another, choose it in Apple TV Box</code></td><td>Pairing again looks for the paired Apple TV first. Wake it, or choose the other Apple TV in <b>Apple TV Box</b>.</td></tr>
+<tr><td><code>the Apple TV refused the pairing</code></td><td>Check Allow Access (section 2) and pair again.</td></tr>
+<tr><td><code>the Apple TV has too many pairings: remove one in Settings, Remotes and Devices</code></td><td>Remove a device you no longer use on the Apple TV, then pair again.</td></tr>
+<tr><td><code>the Apple TV refuses more tries for now</code>, <code>the Apple TV asks to wait 60 s before pairing again</code></td><td>Too many attempts: wait as long as it says (or a few minutes), then pair again.</td></tr>
+<tr><td><code>the Apple TV is pairing with something else</code></td><td>Finish or cancel the other pairing on the TV, then pair again.</td></tr>
+<tr><td><code>the Apple TV stopped answering</code>, <code>the Apple TV closed the connection</code>, <code>the connection failed</code>, <code>could not connect to &hellip;</code></td><td>Pair again; if it repeats, check the network between the controller and the Apple TV.</td></tr>
+</table>
+
+<h3>Last Action texts</h3>
+<p>Each line starts with the date and time. The most common:</p>
+<table>
+<tr><th>Last Action</th><th>Meaning</th></tr>
+<tr><td><code>Turned the room on: the Apple TV woke</code></td><td>The room is on the Apple TV, confirmed.</td></tr>
+<tr><td><code>The Apple TV went to sleep (pushed): the room turns off in 5 s unless it wakes</code></td><td>A room off is pending (<code>(at reconnect)</code> when the sleep was found at a reconnect).</td></tr>
+<tr><td><code>Turned the room off: the Apple TV went to sleep</code></td><td>The room is off, confirmed.</td></tr>
+<tr><td><code>Room left on: the Apple TV woke again before the room was turned off</code></td><td>A wake cancelled the pending room off.</td></tr>
+<tr><td><code>Put the Apple TV to sleep: the room was turned off</code>, <code>Woke the Apple TV: the room selected it</code></td><td>The driver followed the room (section 4).</td></tr>
+<tr><td><code>Apple TV left awake: the room selected it again</code>, <code>Apple TV left awake: the room uses it again</code></td><td>The room selected the Apple TV again before the sleep was sent.</td></tr>
+<tr><td><code>Will wake the Apple TV when it answers: the room selected it</code></td><td>The room selected the Apple TV while the driver was not connected; it wakes it at the next reading if that comes within 20 seconds.</td></tr>
+<tr><td><code>Room left as it is: </code> and a reason</td><td>A wake or a sleep that did not change the room, and why: <code>Room Automation is Off</code>, <code>no Apple TV device is set</code>, <code>the room is on another source</code>, <code>a media scene is active in the room</code>, <code>the room is already on the Apple TV</code>, <code>the room is not on the Apple TV</code>, <code>the room's state is not known</code>, <code>the Apple TV woke for Control4 (&hellip;)</code>, <code>the Apple TV woke within 20 s of a Room Off</code>, <code>&hellip; of the room leaving it</code>, <code>&hellip; of connecting to it</code>, <code>the room changed before it was turned on</code> (section 4, "The guards").</td></tr>
+<tr><td><code>Room left off: the Apple TV went back to sleep</code>, <code>Room left off: the connection to the Apple TV dropped before the room was turned on</code></td><td>A wake did not hold for its second.</td></tr>
+<tr><td><code>Room left as it is: the Apple TV was awake when it answered again (not taken for a wake)</code></td><td>After a reconnect, an Apple TV that was asleep is awake: not taken as a wake (section 4).</td></tr>
+<tr><td><code>Selected the Apple TV, but the room did not follow within 5 s</code>, <code>Sent Room Off, but the room did not turn off within 5 s</code></td><td>The room did not do what the driver asked. It is not repeated. Check the room's sources and its connections in Composer.</td></tr>
+<tr><td><code>Could not select the Apple TV in the room</code>, <code>Could not turn the room off</code>, <code>Could not wake the Apple TV</code>, <code>Could not put the Apple TV to sleep: not connected</code></td><td>The command could not be sent at all; the reason is in the Lua output with <b>Debug Mode</b> <code>On</code>.</td></tr>
+<tr><td><code>Room automation paused for 30 min: 4 automatic room changes in 10 min</code></td><td>Something fights the driver: programming that does the same, or the stock driver's Menu taps still on (section 4).</td></tr>
+<tr><td><code>Dropped the room off: Room Automation is Off</code>, <code>&hellip;: the room changed</code>, <code>&hellip;: the driver stopped</code></td><td>Something pending was cancelled, and why.</td></tr>
+<tr><td><code>Connection to the Apple TV lost: &hellip;</code></td><td>A working connection ended (the event <b>Connection Lost</b>); the driver reconnects.</td></tr>
+<tr><td><code>Paired with &hellip;</code>, <code>Pairing failed: &hellip;</code>, <code>Forgot the pairing; on the Apple TV, also remove Control4 Companion in Settings, Remotes and Devices</code></td><td>The pairing actions (sections 3 and 7).</td></tr>
+</table>
+
+<h3>Reporting a problem</h3>
+<p>Set <b>Debug Mode</b> to <code>On</code>, repeat what went wrong, and copy the device's Lua output (its <b>Lua</b> tab); set <b>Debug Mode</b> back to <code>Off</code> afterwards. Open an issue on the project's GitHub page, <a href="https://github.com/corytron/c4-appletv-companion/issues">github.com/corytron/c4-appletv-companion</a>, with the device's <b>Driver Version</b>, the controller's OS version, the Apple TV's model and tvOS version, the texts of <b>Status</b> and <b>Last Action</b>, and the Lua lines. The issue is public: replace your LAN addresses and the Apple TV's identifiers with placeholders, and never paste an Apple ID.</p>
+
+<h2 id="privacy">10. Privacy and the network</h2>
+<ul>
+<li><b>Local network only.</b> The driver talks to the Apple TV over your own network: an mDNS question to the multicast address 224.0.0.251 (UDP port 5353), and one encrypted TCP connection to the Apple TV's Companion port. Nothing goes to the internet, to Apple or to any cloud service, not even as a fallback; there is no Apple account and no Home app setup.</li>
+<li><b>What it reads</b> from the Apple TV: its name, model, address and identity from its announcements, and its power state. Nothing about what plays.</li>
+<li><b>What it sends</b> to the Apple TV: a request for its state every 15 seconds while it is awake, Sleep and Wake. No navigation, no apps.</li>
+<li><b>The pairing keys</b> are made at pairing and kept in the driver's encrypted storage on the controller, with the Apple TV's identity and last address. They are never shown in a property or in <b>Last Action</b>, and never written to the Lua output. <b>Forget Pairing</b> deletes them.</li>
+<li><b>On the Apple TV</b> the pairing shows as <b>Control4 Companion</b> (Settings &#9656; Remotes and Devices); removing it there ends the driver's access (section 5, "Refused pairing").</li>
+</ul>
+
+<h2 id="updating">11. Updating and removing</h2>
+
+<h3>Updating the driver</h3>
+<p>Update <b>in place</b>, through <b>Driver</b> &#9656; <b>Add or Update Driver or Agent&hellip;</b> with the new <code>appletv_companion.c4z</code>: the device keeps its pairing, its settings and every programming line. <b>Never delete the device and add it again</b> to update it: the pairing, the settings and the programming would be lost. After an update the driver reconnects by itself, and its first reading acts on nothing (section 4).</p>
+<p>If Composer asks <b>Restart Director?</b>, the new build changes what the driver declares to Control4: answer Yes, then <b>reboot the controller</b> from System Manager. The release notes say when a release needs this; builds that change only the driver's code take effect at once.</p>
+
+<h3 id="removing">Removing the companion</h3>
+<ol>
+<li>Set <b>Room Automation</b> to <code>Off</code>.</li>
+<li>On Control4's Apple TV device, set <b>Send Menu Tap on ON</b> and <b>Send Menu Tap/Hold on OFF</b> back to <code>True</code>, so that selecting the Apple TV wakes it again.</li>
+<li>Run <b>Forget Pairing</b>, then delete the device.</li>
+<li>On the Apple TV, remove <b>Control4 Companion</b> in Settings &#9656; Remotes and Devices.</li>
+</ol>
+<p>Control4's Apple TV driver then works on its own as it did before.</p>
+
+<h2 id="limits">12. Limits</h2>
+<ul>
+<li><b>One room per device.</b> The device runs only the room in <b>Room</b>. If the same Apple TV is also watched in another room, a Room Off in this room still puts it to sleep (with <b>Sleep At Room Off</b> <code>On</code>), even while the other room uses it: in that case set <b>Sleep At Room Off</b> to <code>Off</code>.</li>
+<li><b>No volume yet</b>, and no navigation, apps, now playing or voice: those stay with Control4's Apple TV driver.</li>
+<li><b>With this driver down</b> and the stock driver's Menu taps off, selecting the Apple TV does not wake it, and Room Off no longer backs out of playback (section 2).</li>
+<li><b>In the first 20 seconds after a connection</b>, and after a person's Room Off, no wake turns the room on (section 4): select the Apple TV in Control4 instead.</li>
+<li><b>Pairing needs multicast.</b> The Apple TV must answer the driver's mDNS question to be paired; <b>Address</b> helps only afterwards.</li>
+<li><b>One Apple TV per device.</b> A device is paired with one Apple TV at a time; each Apple TV and room needs its own device.</li>
+<li><b>A personal project, offered as is</b>: there is no support obligation, and your Control4 dealer may not support third-party drivers.</li>
+</ul>
+
+<h3 id="notyet">Seen on real hardware, and not yet</h3>
+<p>Seen on a controller with OS 3.4.3 and an Apple TV 4K (3rd generation) with tvOS 27.2.1: finding two Apple TVs on the network; pairing with the PIN; reconnecting by itself within a few seconds after the driver restarted; the sleep, wake and screensaver reports; the room turning off 5 seconds after a sleep; the room coming on with the Apple TV about a second after the wake was reported; a Room Off putting the Apple TV to sleep.</p>
+<p>Not yet seen, and may change in later betas: OS 4.x controllers; other Apple TV models and tvOS versions; the Apple TV's deep sleep and its Sleep After timer; the <b>Address</b> fallback on a network that drops multicast; a pairing removed on the Apple TV, and a restart or a tvOS update of the Apple TV.</p>
 
 <!-- CHANGELOG -->
 
-<p class="caption">Apple TV Companion driver for Control4. Copyright 2026 Cory Fair; licensed under the Apache License, Version 2.0 (the LICENSE and NOTICE files that come with the driver). Apple, Apple TV and tvOS are trademarks of Apple Inc.; Control4 and Composer are trademarks of Snap One, LLC. This project is not affiliated with, endorsed by or supported by Apple or Snap One.</p>
+<p class="caption">Apple TV Companion driver for Control4. Copyright 2026 Cory Fair; licensed under the Apache License, Version 2.0 (the LICENSE and NOTICE files that come with the driver). Apple, Apple TV and tvOS are trademarks of Apple Inc.; AirPlay and HomeKit are trademarks of Apple Inc. as well; Control4 and Composer are trademarks of Snap One, LLC. This project is not affiliated with, endorsed by or supported by Apple or Snap One.</p>
 
 </body>
 </html>

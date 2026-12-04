@@ -5,30 +5,31 @@
 [![Changelog](https://img.shields.io/badge/changelog-CHANGELOG.md-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/github/license/corytron/c4-appletv-companion)](LICENSE)
 
-**Documents:** [Changelog](CHANGELOG.md) · [Current state](docs/status.md) ·
-[Design notes](docs/README.md) ·
+**Documents:** [Owner's manual](src/appletv_companion/www/documentation.html)
+(the driver's Documentation tab) · [Changelog](CHANGELOG.md) ·
+[Current state](docs/status.md) · [Design notes](docs/README.md) ·
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) ·
 [Code of conduct](CODE_OF_CONDUCT.md) · [License](LICENSE) and [notice](NOTICE)
 
-> **Not ready for use: there is no release yet, so do not install anything
-> from this repository.** The project was set up on 2026-12-04. The research
-> on the Apple TV's Companion protocol, on running its pairing cryptography
-> on a Control4 controller and on the corner cases on both sides is done;
-> the hardware tests that settle the design, and the driver itself, are
-> not, and no build of this driver talks to an Apple TV yet. This page says
-> what the driver is meant to do; [`docs/status.md`](docs/status.md) says
-> where it stands.
+> **Beta: version 1.0 is being tested.** Its prereleases, `1.0-beta.N`, are
+> on the [Releases page](https://github.com/corytron/c4-appletv-companion/releases),
+> marked **Pre-release**, for testers who know Control4; there is no 1.0
+> release yet. The driver has run on the author's controller (OS 3.4.3) with
+> an Apple TV 4K (3rd generation) on tvOS 27.2.1; what has and has not been
+> seen on hardware is at the end of the
+> [manual](src/appletv_companion/www/documentation.html), and
+> [`docs/status.md`](docs/status.md) says where the work stands. Try it on a
+> test system first and keep a Composer backup.
 
 A Control4 DriverWorks driver that runs **beside Control4's stock Apple TV
 driver** and adds what the stock driver lacks: the Apple TV's real power
 state, read from the box itself over the local network with Apple's
 Companion protocol, and room logic built on it. Waking the Apple TV with its
-own remote is meant to bring its room's video up on the Apple TV; putting it
-to sleep, to turn the room off; and while the Apple TV is the room's source,
-Control4's volume is meant to go through it. One `.c4z` package,
-`appletv_companion.c4z`. The stock driver stays installed and keeps
-navigation, apps and voice. Everything stays on the local network: no cloud
-account and no internet access are involved.
+own remote brings its room up on the Apple TV; putting it to sleep turns the
+room off; turning the room off in Control4 puts the Apple TV to sleep. One
+`.c4z` package, `appletv_companion.c4z`. The stock driver stays installed
+and keeps navigation, apps and voice. Everything stays on the local network:
+no cloud account and no internet access are involved.
 
 An independent personal project for one Control4 home, offered as is. It is
 not affiliated with, endorsed by or supported by Apple or Snap One
@@ -54,13 +55,9 @@ device swap in every project, so the companion runs beside it instead (the
 
 | Driver | Package | What it is in Control4 |
 | --- | --- | --- |
-| **Apple TV Companion** | `appletv_companion.c4z` | Today a skeleton: it shows its Driver Version and controls nothing. In v1, a device beside the stock Apple TV driver's device for the same box, acting on the rooms the dealer lists; how it is bound into a room is decided by the v1 contract, before the first release, and can never change afterwards. |
+| **Apple TV Companion** | `appletv_companion.c4z` | A device added beside the stock Apple TV driver's device for the same Apple TV, one per Apple TV and room. It has no controls on Navigators and no connections: it shows the Apple TV's state and what it did in Composer, runs its room, and gives programming its events, variables and conditionals. |
 
-### What it is meant to do (v1)
-
-The details, and every name below, are settled by the v1 design contract
-([`docs/design.md`](docs/design.md), a draft that waits for the hardware
-tests); until then this is the plan, not the description of a driver.
+### What 1.0 does
 
 - **The real power state.** Asleep or awake (the screensaver counts as
   awake), pushed by the Apple TV itself, not polled; while it is awake, one
@@ -68,20 +65,23 @@ tests); until then this is the plan, not the description of a driver.
   all while it is asleep.
 - **The room follows the box.** When the Apple TV wakes and its room is
   off, the room comes up with the Apple TV as its video source; a room on
-  another source is never switched away. When the Apple TV falls asleep
-  while it is still the room's source, the room turns off after a delay (5
-  seconds by default, a dealer setting).
+  another source is never switched away unless the dealer allows it. When
+  the Apple TV falls asleep while it is still the room's source, the room
+  turns off after a delay (5 seconds by default, a dealer setting).
 - **The box follows the room.** Control4's Room Off puts the Apple TV to
-  sleep when no room uses it, and selecting the Apple TV in the room wakes
-  it, so the stock driver's Menu taps are no longer needed. Switching the
-  room to another source leaves the box alone.
-- **Volume through the Apple TV** while it is the room's source, which
-  passes it on to the receiver; to the receiver directly otherwise. A first
-  hardware test changed the receiver's volume this way.
-- **Careful automation.** Nothing acts on a room the dealer has not listed.
-  A wake that Control4 caused switches nothing, a person's Room Off wins,
-  commands are never repeated, and the first reading after a start, an
-  update or a reconnect never turns a room on.
+  sleep 5 seconds later, and selecting the Apple TV in the room wakes it,
+  so the stock driver's Menu taps are no longer needed. Switching the room
+  to another source leaves the box alone.
+- **Careful automation.** Off until the dealer turns it on, and only for
+  the one room the device is set to. A wake that Control4 caused switches
+  nothing, a person's Room Off wins for 20 seconds, commands are never
+  repeated, and the first reading after a start, an update or a reconnect
+  never turns a room on. Every decision, done or not, is one line in the
+  device's Last Action with its reason.
+- **Programming.** Events (Apple TV Woke, Apple TV Slept, Turned Room On,
+  Turned Room Off, Put Apple TV To Sleep, Woke Apple TV, Connection Lost,
+  Pairing Needed), variables and conditionals, whether the automation is on
+  or off.
 - **Found by identity, not by address.** The driver is tied to the Apple
   TV's identity in its network announcements (mDNS) and confirms it
   cryptographically at every connect, so the box may change its address and
@@ -94,68 +94,77 @@ tests); until then this is the plan, not the description of a driver.
   never through a cloud service or an Apple account; no IR, and nothing
   relies on HDMI CEC.
 
+Volume through the Apple TV while it is the room's source is planned for a
+later release
+([#13](https://github.com/corytron/c4-appletv-companion/issues/13)); until
+then the room's volume goes where it went before.
+
 Control4 stays the source of truth: the room's sources, power and volume
 are Control4's to orchestrate, and the driver behaves the way Control4's own
 AV devices do.
 
 ## Status and compatibility
 
-The driver does not run anywhere yet. [`docs/status.md`](docs/status.md) is
-the one-page current state: what the house runs (today Control4's stock
-Apple TV driver alone), what this repository has built, and what is open.
-Every open item is an
-[issue](https://github.com/corytron/c4-appletv-companion/issues); what each
-release changed will be in the [changelog](CHANGELOG.md).
+[`docs/status.md`](docs/status.md) is the one-page current state: what the
+house runs, what this repository has built, and what is open. Every open
+item is an [issue](https://github.com/corytron/c4-appletv-companion/issues);
+what each release changed is in the [changelog](CHANGELOG.md).
 
 ### What you need
 
-Expected, to be confirmed by the v1 contract and by testing:
+The [manual](src/appletv_companion/www/documentation.html), section 2, has
+the details.
 
-- A Control4 controller on OS 3.x or 4.x, and Composer Pro. The driver will
-  declare a minimum OS version and justify it; the skeleton declares 3.3.0
-  as a stand-in, and the pairing cryptography may need a newer one. The
-  author's controller runs OS 3.4.3.
-- An Apple TV, on Ethernet or Wi-Fi. The research ran on an Apple TV 4K
-  (3rd generation) with tvOS 27.2.1; which models and tvOS versions work is
-  settled by testing.
+- A Control4 controller on **OS 3.4.1 or newer** (the driver's
+  cryptography needs the lua-openssl library that controllers carry from
+  OS 3.4.1), and Composer Pro. Tested on OS 3.4.3; OS 4.x has not been
+  tested yet.
+- An Apple TV, on Ethernet or Wi-Fi. Tested: Apple TV 4K (3rd generation)
+  with tvOS 27.2.1; other models and tvOS versions have not been tested.
 - On the Apple TV, **Allow Access set to Everyone on the Same Network**
   (Settings › AirPlay and HomeKit): with access limited to the people of
   the home, the Apple TV refuses to pair.
+- The Apple TV on the same network segment as the controller, with
+  multicast (mDNS) between them: pairing needs the Apple TV's answer. After
+  pairing, a typed address is the fallback where multicast cannot reach it.
 - Control4's stock Apple TV driver for the same Apple TV, kept installed,
-  with its **Send Menu Tap on ON** and **Send Menu Tap/Hold on OFF**
-  switched off once this driver runs (not before: until then the Menu tap is
-  what wakes the box).
-- The Apple TV on the same network segment as the controller, since the
-  announcements the driver listens for do not cross a router; a typed
-  address is the fallback where they cannot reach it.
+  with its **Send Menu Tap on ON** and **Send Menu Tap/Hold on OFF** set to
+  False once this driver runs (not before: until then the Menu tap is what
+  wakes the box). Menu is the Apple TV's Back button: the stock driver's
+  taps back out of what is playing, and a tap at Room Off can wake a box
+  this driver just put to sleep, which would turn the room back on. This
+  driver wakes the box itself when the room selects it.
 - No internet access and no Apple account.
 
 ### Limits
 
-Expected for v1:
-
-- One driver device per Apple TV and room.
-- No navigation, apps, now playing or voice: those stay with the stock
-  driver.
+- One driver device per Apple TV and room. If the same Apple TV is watched
+  in another room too, a Room Off in this device's room still puts it to
+  sleep unless Sleep At Room Off is switched off.
+- No volume yet, and no navigation, apps, now playing or voice: those stay
+  with the stock driver.
 - With this driver down and the stock driver's Menu taps switched off,
   selecting the Apple TV no longer wakes it, and Room Off no longer backs
   out of playback.
-- The Apple TV's deep sleep has not been observed yet.
+- Not yet seen on hardware: OS 4.x, other Apple TV models and tvOS
+  versions, the Apple TV's deep sleep and Sleep After timer, and the
+  address fallback on a network that blocks multicast.
 - A personal project, offered as is: there is no support obligation, and
   your Control4 dealer may not support third-party drivers. Try it on a test
   system first and keep a Composer backup.
 
 ## Download
 
-There is nothing to download yet. Once there is, the releases will be on the
-[Releases page](https://github.com/corytron/c4-appletv-companion/releases),
-and the newest one, marked **Latest**, will be the one to install.
+The releases are on the
+[Releases page](https://github.com/corytron/c4-appletv-companion/releases).
+Until 1.0 is released, there are only prereleases for testers (below); after
+that, the newest release, marked **Latest**, is the one to install.
 
 ### What a release contains
 
-Releases will be numbered `X.Y`, tagged `vX.Y` and named; each release's
-notes open with what its name means. Every release is built and attached by
-the repository's Release workflow
+Releases are numbered `X.Y`, tagged `vX.Y` and named; each release's notes
+open with what its name means. Every release is built and attached by the
+repository's Release workflow
 ([`release.yml`](.github/workflows/release.yml)) from `main`, never by hand,
 and carries the driver and four more files:
 
@@ -197,64 +206,71 @@ not install it, and report it ([SECURITY.md](SECURITY.md)).
 
 ### Prereleases
 
-Prereleases for testers (`X.Y-beta.N`) will be on the same Releases page,
-marked **Pre-release**, and may come before 1.0. They are never **Latest**
-and their tags never move. Their notes will say how to install one, how to
-go back (before 1.0, to the stock Apple TV driver on its own), and how to
-report with the
+Prereleases for testers (`X.Y-beta.N`) are on the same Releases page,
+marked **Pre-release**, and come before 1.0. They are never **Latest** and
+their tags never move. Their notes say how to install one, how to go back
+(before 1.0, to the stock Apple TV driver on its own; the manual's
+"Removing the companion" lists the steps), and how to report with the
 [Beta feedback form](https://github.com/corytron/c4-appletv-companion/issues/new?template=beta-feedback.yml).
 
 ## Install in Composer Pro
 
-Not yet: there is no release. When there is, the driver's **Documentation**
-tab in Composer
-([`src/appletv_companion/www/documentation.html`](src/appletv_companion/www/documentation.html),
-which today says that the driver is not ready) will be the owner's manual.
-A few rules already hold, as they do for the author's other drivers:
+The driver's **Documentation** tab in Composer
+([`src/appletv_companion/www/documentation.html`](src/appletv_companion/www/documentation.html))
+is the owner's manual; its section 3 has every step. In short:
 
-- Install and update through **Driver > Add or Update Driver or Agent...**.
-- This driver and Control4's stock Apple TV driver are separate drivers:
-  installing this one changes nothing of the stock driver's device. The
-  stock driver's two Menu tap settings are switched off by hand, once this
-  driver runs, as the manual will say.
+1. Install the package through **Driver > Add or Update Driver or Agent...**.
+2. Add **Apple TV Companion** in the Apple TV's room, beside the stock Apple
+   TV driver's device, which stays as it is.
+3. Pick the Apple TV in **Apple TV Box**, run the action **Pair With Apple
+   TV**, and type the PIN the TV shows into **Pairing PIN**.
+4. Check **Room**, and pick the stock driver's device in **Apple TV
+   Source**.
+5. Set the stock driver's **Send Menu Tap on ON** and **Send Menu Tap/Hold
+   on OFF** to False.
+6. Set **Room Automation** to On (it is Off until then).
 
 ### Updating
 
 An update goes **in place** onto the existing device through the same
 **Add or Update Driver or Agent...** menu. **Never delete and re-add the
-device:** its pairing with the Apple TV, its state, its connections and
-every programming line that names it go with it.
+device:** its pairing with the Apple TV, its settings and every programming
+line that names it go with it.
 
 If Composer asks **Restart Director?**, the new build changes the driver's
 capabilities. Answer Yes, then **reboot the controller from System Manager**
 (Tools > System Manager): the new code loads only with the reboot, and until
-then the device keeps the old Driver Version. The release notes will say
-when a release needs this. Builds that change only Lua or connections take
-effect at once.
+then the device keeps the old Driver Version. The release notes say when a
+release needs this. Builds that change only Lua or connections take effect
+at once.
 
 ## Use it
 
-Nothing to use yet. How the device sits in a room and in programming
-follows from the binding the v1 contract picks; the
-[plan above](#what-it-is-meant-to-do-v1) says what it is meant to offer.
+Once Room Automation is on, there is nothing to do: the room follows the
+Apple TV and the Apple TV follows the room. The manual says exactly when the
+driver acts and when it holds back, and describes every property, action,
+event, variable and conditional, every Status text and the common Last
+Action texts.
 
 ## Documentation
 
-- **In Composer.** The device's Documentation tab will be the full owner's
+- **In Composer.** The device's Documentation tab is the full owner's
   manual (`src/appletv_companion/www/documentation.html`); it ends with the
   full list of releases.
 - **[`CHANGELOG.md`](CHANGELOG.md)**: every release and what it changed.
 - **[`docs/status.md`](docs/status.md)**: what runs and what is open.
 - **[`docs/`](docs/README.md)**: the design notes behind the driver: the
-  contract ([`docs/design.md`](docs/design.md)), the corner cases on the
-  Apple TV and the Control4 side, and the research on the Companion
-  protocol, the pairing cryptography and the first hardware session.
+  contracts ([`docs/design.md`](docs/design.md) and
+  [`docs/v1-design.md`](docs/v1-design.md)), the corner cases on the Apple
+  TV and the Control4 side, and the research on the Companion protocol, the
+  pairing cryptography and the hardware sessions.
 
 ## Help and security
 
 ### Troubleshooting
 
-There is nothing to troubleshoot yet; the manual will have a chapter on it.
+The manual's Troubleshooting chapter lists every Status text with what to
+do, the reasons a pairing fails, and what the Last Action lines mean.
 Questions go to
 [Discussions](https://github.com/corytron/c4-appletv-companion/discussions).
 
@@ -307,10 +323,11 @@ the Release workflow fetch the packager at commit
 modules and the `DEV-ONLY` parts of `driver.xml`, and `tools/build.sh`
 refuses to package one that still has them.
 
-Lint and tests run on Lua 5.1 with `luacheck`, `busted` and `dkjson` from
-luarocks (the versions CI pins are in
+Lint and tests run on Lua 5.1 with `luacheck`, `busted`, `dkjson` and
+lua-openssl from luarocks (the versions CI pins are in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)); the specs run the
-driver against a fake DriverWorks runtime (`tests/helpers/fake_c4.lua`).
+driver against a fake DriverWorks runtime (`tests/helpers/fake_c4.lua`), a
+fake network and a fake Apple TV.
 [`tools/check.sh`](tools/check.sh) runs every check CI runs, on every core;
 [CONTRIBUTING.md](CONTRIBUTING.md#checks) lists them and how to install
 their tools.
@@ -321,10 +338,11 @@ their tools.
 src/common/             the author's shared Lua modules (log, num, dispatch; devloop for development
                         builds only), staged into the package as common/; build.sh adds
                         build_version.lua, and the dev key to a development build
-src/appletv_companion/  the driver: driver.lua, driver.xml, atv/ (its modules, once there are
-                        some), www/ (its Documentation tab); a skeleton until the v1 contract
-tests/                  busted specs (spec/), the fake DriverWorks runtime (helpers/), and invented
-                        Apple TV messages (fixtures/) once the driver talks to an Apple TV
+src/appletv_companion/  the driver: driver.lua, driver.xml, atv/ (its modules: the app's glue, the
+                        room rules, the pairing store, the Companion session and pairing, mDNS and
+                        the network, the codecs and the cryptography), www/ (its Documentation tab)
+tests/                  busted specs (spec/), the fake DriverWorks runtime, network and Apple TV
+                        (helpers/), and test vectors with invented keys (fixtures/)
 tools/                  build.sh; check.sh (every check, as CI runs it) and setup-checks.sh (its
                         tools, the Python ones hash-pinned in requirements-checks.txt); parallel.py
                         (luacheck, busted and the Python tests on every core); lua_limits.py;
@@ -336,7 +354,7 @@ tools/                  build.sh; check.sh (every check, as CI runs it) and setu
                         automation (composer/); the pyatv prototype (proto/, development machine
                         only, never packaged)
 deploy/                 house.yaml: the desired state of the author's house
-docs/                   status, the contract, edge cases, research, process notes (see docs/README.md)
+docs/                   status, the contracts, edge cases, research, process notes (see docs/README.md)
 .github/                the workflows (CI, Release, drift, labels, Scorecard, code scanning triage,
                         Dependabot auto-merge), the labels, the release-note templates, the release
                         names and their meanings, Dependabot's settings, the issue and pull request
@@ -361,15 +379,14 @@ repository ([`docs/cicd-gitops-design.md`](docs/cicd-gitops-design.md)):
    and private data*; the branch must be up to date with `main` and every
    review conversation resolved. `main` takes nothing else, and the rule
    binds the maintainer too.
-2. A release is cut from `main` by the Release workflow (Actions ▸ Release ▸
-   Run workflow ▸ version, or a pushed `vX.Y` tag on a commit of `main`): it
-   lints, tests, builds, writes the notes from `CHANGELOG.md`, and attaches
-   the package, the checksum, the manifest and the attestations described
-   above.
+2. A release or prerelease is cut from `main` by the Release workflow
+   (Actions ▸ Release ▸ Run workflow ▸ version, or a pushed tag on a commit
+   of `main`): it lints, tests, builds, writes the notes from
+   `CHANGELOG.md`, and attaches the package, the checksum, the manifest and
+   the attestations described above.
 3. [`deploy/house.yaml`](deploy/house.yaml) says which release and build the
-   house should run; today it says `release: none`, since the house runs
-   only Control4's stock Apple TV driver. Changing it is a pull request of
-   its own.
+   house should run (`release: none` until the first install). Changing it
+   is a pull request of its own.
 4. The `house` environment on the repository's
    [Environments page](https://github.com/corytron/c4-appletv-companion/deployments/house)
    records what was actually installed. A workflow compares the two and keeps
@@ -389,10 +406,10 @@ this file.
 
 Licensed under the **Apache License, Version 2.0**; see [`LICENSE`](LICENSE)
 and [`NOTICE`](NOTICE). The software is provided "AS IS", without warranties
-or conditions of any kind. It is meant to turn rooms on and off and to wake
-an Apple TV or put it to sleep through a Control4 controller; try it on a
-test system first, keep a Composer backup, and understand that your dealer
-may not support third-party drivers.
+or conditions of any kind. It turns rooms on and off and wakes an Apple TV
+or puts it to sleep through a Control4 controller; try it on a test system
+first, keep a Composer backup, and understand that your dealer may not
+support third-party drivers.
 
 Apple, Apple TV and tvOS are trademarks of Apple Inc. AirPlay and HomeKit
 are trademarks of Apple Inc. as well. Control4, Composer and DriverWorks are

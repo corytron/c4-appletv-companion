@@ -27,16 +27,18 @@
 	     _2.5-COMBODRIVER.md: the combo element and a proxy entry naming the
 	     driver itself]. Whether the companion takes a proxy, and which, is
 	     the v1 contract's to decide (#2, docs/design.md): a released driver
-	     can never change its proxy, so the choice waits for that contract. No
-	     icons, connections, capabilities, actions or events yet. -->
+	     can never change its proxy, so this driver never takes one: volume
+	     (#13) goes into a separate driver (docs/v1-design.md section 4). No
+	     icons, connections or capabilities. -->
 	<combo>true</combo>
-	<!-- 3.3.0 is a stand-in, the floor of the owner's Hue, Modern Forms and
-	     AWOL drivers; the v1 contract replaces it with the minimum it picks
-	     and justifies. The element is documented as a top-level devicedata
+	<!-- 3.4.1: the driver needs lua-openssl (require "openssl": Ed25519, the
+	     pairing AEAD and SRP's modexp), which Control4 added in OS 3.4.1
+	     [verified: API 13.5_openssl/_0-Header.md]; tested on 3.4.3
+	     (docs/research/controller-probes-2026-12-04.md). The element is documented as a top-level devicedata
 	     tag giving the minimum OS for an automatic driver update [verified:
 	     Fundamentals 14_updating_released_drivers/_1-UPDATINGRELEASEDDRIVERS.md];
 	     what it does for a manual install is not documented. -->
-	<minimum_os_version>3.3.0</minimum_os_version>
+	<minimum_os_version>3.4.1</minimum_os_version>
 	<config>
 		<script jit="1" file="driver.lua"/>
 		<documentation file="www/documentation.html"/>
