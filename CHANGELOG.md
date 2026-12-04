@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.0 "Juliette", build 40 (2026-12-04)
+
 ### Added
 - **Apple TV Companion**, `appletv_companion.c4z`: a driver that runs beside
   Control4's own Apple TV driver and knows the Apple TV's real power state,
