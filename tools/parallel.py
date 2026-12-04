@@ -3,9 +3,10 @@
 
 Ported from corytron/c4-awolvision-driver@99368f3 tools/parallel.py.
 
-  parallel.py luacheck [PATH...]   luacheck, one process per Lua file (default: src tests tools)
-  parallel.py busted [ROOT...]     busted, one process per spec file (default: tests)
-  parallel.py unittest [DIR]       python3 -B -m unittest, one process per test module (default: tools/tests)
+  parallel.py luacheck [PATH...]                  luacheck, one process per Lua file (default: src tests tools)
+  parallel.py busted [--require MODULE] [ROOT...] busted, one process per spec file (default: tests)
+  parallel.py unittest [DIR]                      python3 -B -m unittest, one process per test module
+                                                  (default: tools/tests)
 
 From the Hue project's #456: none of the three uses more than one core on its own (luacheck's --jobs
 needs LuaLanes, which is not installed, and busted and unittest have no such option), and lint and the
@@ -30,6 +31,12 @@ apply as they do to `luacheck src tests tools` and `busted tests`, and both plai
             file with a failure, an error, a pending test or anything else beyond its progress line, in
             file order, then the total in busted's own words ("N successes / F failures / E errors /
             P pending : T seconds", T the wall time). Exit status 1 when anything failed, else 0.
+            Every busted runs with the LUA_PATH and LUA_CPATH that `luarocks --local --lua-version=5.1
+            path` prints (when luarocks is installed), so the rocks installed for the user, lua-openssl
+            among them (tools/setup-checks.sh), load as they do after `eval "$(luarocks --local
+            --lua-version=5.1 path)"`. Each --require MODULE is first loaded by `lua5.1` in that same
+            environment; when one fails, nothing runs and the error is one line that says how to fix it
+            (tools/check.sh's lua-test asks for openssl: docs/v1-design.md, section 3.6).
   unittest  runs `python3 -B -m unittest discover -s DIR -p FILE` for each test*.py file in DIR (not
             its subfolders: tools/tests has none), prints the full output of every module that did not
             pass or printed more than its progress line, in file order, then unittest's own summary of
@@ -39,14 +46,17 @@ apply as they do to `luacheck src tests tools` and `busted tests`, and both plai
 JOBS (environment): how many processes run at once, a whole number from 1; default the number of
 cores this process may use (nproc). JOBS=1 runs one file at a time, for debugging.
 
-Standard library only. Exit 2 on a usage error (an unknown subcommand, a bad JOBS, a tool not installed).
+Standard library only. Exit 2 on a usage error (an unknown subcommand, a bad JOBS, a tool not installed,
+a --require module that does not load).
 """
 
 import argparse
 import concurrent.futures
 import dataclasses
+import functools
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -102,9 +112,12 @@ class Result:
     output: str  # standard output and standard error, interleaved as written
 
 
-def run_one(command):
+def run_one(command, env=None):
+    """Run one command (in env when given, else this process's environment) and collect its output."""
     try:
-        done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        done = subprocess.run(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env
+        )
     except FileNotFoundError as err:
         raise UsageError("%s is not installed (not found on PATH)" % command[0]) from err
     return Result(done.returncode, done.stdout.decode("utf-8", "replace"))
@@ -335,6 +348,58 @@ def busted_files(roots):
     return files
 
 
+# The environment of the specs: what `eval "$(luarocks --local --lua-version=5.1 path)"` sets, the Lua
+# search paths only (its PATH line is left out: the tools are found as they are).
+LUAROCKS_PATH_COMMAND = ["luarocks", "--local", "--lua-version=5.1", "path"]
+LUAROCKS_PATH_VARIABLE_RE = re.compile(r"LUA_C?PATH(?:_5_[0-9])?")
+LUA_MODULE_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+# How to fix a --require module that does not load, by module; any other gets the general advice.
+REQUIRE_FIXES = {
+    "openssl": "run tools/setup-checks.sh, which installs lua-openssl 0.8.5 into ~/.luarocks "
+    "(docs/v1-design.md, section 3.6)",
+}
+REQUIRE_FIX_DEFAULT = "install that rock for Lua 5.1 (luarocks --local --lua-version=5.1 install ...)"
+
+
+def luarocks_env(environ=None, runner=run_one):
+    """environ (default: this process's) with the Lua search paths `luarocks --local --lua-version=5.1 path`
+    prints; environ unchanged when luarocks is not installed or fails."""
+    environ = dict(os.environ if environ is None else environ)
+    try:
+        result = runner(LUAROCKS_PATH_COMMAND, env=dict(environ))
+    except UsageError:  # luarocks is not installed: the default search paths stay
+        return environ
+    if result.returncode != 0:
+        return environ
+    for line in result.output.splitlines():
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            continue
+        if len(words) == 2 and words[0] == "export":
+            name, equals, value = words[1].partition("=")
+            if equals and LUAROCKS_PATH_VARIABLE_RE.fullmatch(name):
+                environ[name] = value
+    return environ
+
+
+def require_lua_modules(modules, env, runner=run_one):
+    """Load each module with `lua5.1` in env, as the specs would; the first that fails is a UsageError of one
+    line: the module, Lua's first line of error and how to fix it."""
+    for module in modules:
+        if not LUA_MODULE_RE.fullmatch(module):
+            raise UsageError("not a Lua module name: %r" % module)
+        code = 'local ok, err = pcall(require, "%s") if not ok then io.write(tostring(err)) os.exit(1) end' % module
+        result = runner(["lua5.1", "-e", code], env=env)
+        if result.returncode != 0:
+            lines = result.output.strip().splitlines()
+            reason = lines[0].strip().rstrip(":") if lines else "exit %d" % result.returncode
+            raise UsageError(
+                'require "%s" fails under lua5.1 (%s): %s'
+                % (module, reason, REQUIRE_FIXES.get(module, REQUIRE_FIX_DEFAULT))
+            )
+
+
 @dataclasses.dataclass
 class BustedFile:
     successes: int = 0
@@ -383,10 +448,17 @@ def busted_summary(successes, failures, errors, pending, seconds):
     )
 
 
-def cmd_busted(roots, jobs, out, clock=time.monotonic):
+def cmd_busted(roots, jobs, out, clock=time.monotonic, requires=(), environ=None, runner=run_one):
     started = clock()
+    env = luarocks_env(environ, runner)
+    require_lua_modules(requires, env, runner)
     files = busted_files(roots or ["tests"])
-    results = run_all([["busted", "--output=plainTerminal", path] for path in files], [size_of(f) for f in files], jobs)
+    results = run_all(
+        [["busted", "--output=plainTerminal", path] for path in files],
+        [size_of(f) for f in files],
+        jobs,
+        runner=functools.partial(runner, env=env),
+    )
     totals = BustedFile()
     for path, result in zip(files, results, strict=True):
         counts = parse_busted(result)
@@ -507,6 +579,13 @@ def parse_args(argv):
     lint = commands.add_parser("luacheck", help="luacheck PATH... (default: src tests tools)")
     lint.add_argument("paths", nargs="*", metavar="PATH")
     specs = commands.add_parser("busted", help="busted ROOT... (default: tests)")
+    specs.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        metavar="MODULE",
+        help="a Lua module the specs need: when lua5.1 cannot load it, fail at once with how to fix it",
+    )
     specs.add_argument("paths", nargs="*", metavar="ROOT")
     units = commands.add_parser("unittest", help="python3 -B -m unittest per test*.py of DIR (default: tools/tests)")
     units.add_argument("paths", nargs="?", metavar="DIR")
@@ -521,7 +600,7 @@ def main(argv, out=None):
         if args.command == "luacheck":
             return cmd_luacheck(args.paths, jobs, out)
         if args.command == "busted":
-            return cmd_busted(args.paths, jobs, out)
+            return cmd_busted(args.paths, jobs, out, requires=args.require)
         return cmd_unittest(args.paths, jobs, out)
     except UsageError as err:
         print("parallel.py: error: %s" % err, file=sys.stderr)

@@ -18,7 +18,9 @@
 -- fake.project is one Control4 project shared by every runtime of a harness
 -- run (several drivers loaded, then fake.pair):
 --
---   fake.project.rooms[id]   = { name, floor_id, floor_name }
+--   fake.project.rooms[id]   = { name, floor_id, floor_name [, variables] [, watch] [, listen] }
+--                              variables[var] = "value" (fake.room_variable gives the defaults),
+--                              watch / listen = { { id = proxy, type = "HDMI" }, ... }
 --   fake.project.devices[id] = { name, room_id, c4i, driver_name, proxy_id, proxy_binding }  -- a protocol driver
 --                            | { name, room_id, c4i, driver_name, protocol_id }              -- its proxy device
 --
@@ -80,6 +82,33 @@
 -- fake.link_keypad / fake.unlink_keypad for a keypad button on a Button Link;
 -- the dynamic network calls (CreateNetworkConnection, NetPortOptions,
 -- NetConnect, NetDisconnect, SendToNetwork) and fake.network_receive.
+--
+-- Added for the companion's v1 (docs/v1-design.md section 3.6):
+-- - Native crypto, on request: fake.install_c4(properties, { crypto = true }),
+--   fake.load_driver(driver, properties, { crypto = true }) or
+--   fake.install_crypto(c4) give a fake C4 the C4:Hash, C4:HMAC, C4:Encrypt,
+--   C4:GetSupportedDigests and C4:GetSupportedCiphers of
+--   tests/helpers/c4_crypto.lua (over the local lua-openssl 0.8.5); every
+--   call is recorded (c4.calls_to("HMAC")). When that file is not there, or
+--   fails to load (no lua-openssl), each of them raises with the reason;
+--   fake.crypto_available() says which. Without the request a fake C4 has
+--   none of them, as before (common/devloop.lua's specs count on a runtime
+--   without C4:HMAC).
+-- - Persistence keeps a copy of what was stored, refuses what the SDK says
+--   it cannot store, and remembers whether a value was stored encrypted
+--   (c4.persist_encrypted); C4:PersistDeleteAll.
+-- - Rooms carry variables (fake.project.rooms[id].variables, defaults of a
+--   room that is off), which C4:RegisterVariableListener watches like a
+--   device's, with the immediate first OnWatchedVariableChanged;
+--   C4:UnregisterAllVariableListeners.
+-- - C4:SendToDevice returns what the controller returns: c4.send_results
+--   (a spec's value, or function, per command) first, then the room's own
+--   answers to SELECT_VIDEO_DEVICE and GET_WATCH_DEVICES /
+--   GET_LISTEN_DEVICES (fake.project.rooms[id].watch / .listen); and
+--   fake.pump() plays the room's part for SELECT_VIDEO_DEVICE and ROOM_OFF,
+--   its variables changing in the order measured on the house controller.
+-- - C4:FireEvent by name; FireEvent and FireEventByID refuse an event the
+--   loaded driver's driver.xml does not declare, once it declares <events>.
 
 local json = require("dkjson")
 
@@ -226,6 +255,182 @@ local function csv_set(value, what, numeric)
 		set[numeric and tonumber(item) or item] = true
 	end
 	return set
+end
+
+-- The events a driver.xml text declares in <events>: { names = { [name] =
+-- id }, ids = { [id] = name } }, or nil when it has no <events> element
+-- (then FireEvent and FireEventByID check nothing). fake.load_driver puts
+-- the loaded driver's in c4.declared_events.
+function fake.declared_events(xml)
+	local block = xml and xml:match("<events>(.-)</events>")
+	if not block then
+		return nil
+	end
+	local out = { names = {}, ids = {} }
+	for body in block:gmatch("<event>(.-)</event>") do
+		local id = tonumber(body:match("<id>%s*(%d+)%s*</id>"))
+		local name = body:match("<name>(.-)</name>")
+		if id then out.ids[id] = name or true end
+		if name then out.names[name] = id or true end
+	end
+	return out
+end
+
+-- The native crypto calls [SDK 6_encryption/_9-Hash.md, _10-HMAC.md,
+-- _2-Encrypt.md, _4-Decrypt.md, _8-GetSupportedDigests.md,
+-- _7-GetSupportedCiphers.md], provided by tests/helpers/c4_crypto.lua over
+-- the local lua-openssl 0.8.5 with the controller's measured behaviour
+-- (docs/v1-design.md sections 2 and 3.1). That module either has
+-- install(c4), which sets the methods on a fake C4, or has the methods
+-- themselves (function M:Hash(...)), which are copied onto it. It is loaded
+-- once (pcall(require)), the first time a spec asks for crypto: when it is
+-- not there, or fails to load (no lua-openssl), each method raises with the
+-- reason when called.
+local CRYPTO_METHODS = { "Hash", "HMAC", "Encrypt", "Decrypt", "GetSupportedDigests", "GetSupportedCiphers" }
+local crypto_state
+
+local function crypto_helper()
+	if crypto_state == nil then
+		local ok, result = pcall(require, "helpers.c4_crypto")
+		if ok and type(result) == "table" then
+			crypto_state = { module = result }
+		elseif ok then
+			crypto_state = { error = "tests/helpers/c4_crypto.lua returned no table" }
+		elseif tostring(result):find("module 'helpers.c4_crypto' not found", 1, true) then
+			crypto_state = { error = "tests/helpers/c4_crypto.lua is not there" }
+		else
+			crypto_state = { error = "tests/helpers/c4_crypto.lua did not load: " .. tostring(result) }
+		end
+	end
+	return crypto_state
+end
+
+-- Whether the native crypto calls work in this run, and why not: true, or
+-- false and the reason. A helper that loads but says available = false (it
+-- found no lua-openssl) gives its load_error as the reason.
+function fake.crypto_available()
+	local state = crypto_helper()
+	if not state.module then
+		return false, state.error
+	end
+	if state.module.available == false then
+		return false, "tests/helpers/c4_crypto.lua has no lua-openssl: " .. tostring(state.module.load_error)
+	end
+	return true
+end
+
+-- Give a fake C4 the native crypto calls, each recorded in c4.calls before
+-- it runs (see above). Returns the C4.
+function fake.install_crypto(c4)
+	local function record(name, ...)
+		table.insert(c4.calls, { name = name, args = { ... } })
+	end
+	local state = crypto_helper()
+	local m = state.module
+	if m and type(m.install) == "function" then
+		m.install(c4)
+	elseif m then
+		for _, name in ipairs(CRYPTO_METHODS) do
+			if type(m[name]) == "function" then c4[name] = m[name] end
+		end
+	end
+	for _, name in ipairs(CRYPTO_METHODS) do
+		local method = c4[name]
+		if type(method) == "function" then
+			c4[name] = function(self, ...)
+				record(name, ...)
+				return method(self, ...)
+			end
+		else
+			local why = state.error or "tests/helpers/c4_crypto.lua does not provide it"
+			c4[name] = function()
+				error("C4:" .. name .. ": " .. why, 2)
+			end
+		end
+	end
+	return c4
+end
+
+-- What C4:PersistSetValue can store [SDK 26.5_persistence/_4-PersistSetValue.md]:
+-- a number, string, boolean or table, a table holding only those (nested
+-- tables included). Anything else "will fail"; here it raises [assumed: how
+-- it fails]. The value is copied in and out, as a database would.
+local PERSISTABLE = { number = true, string = true, boolean = true, table = true }
+
+local function persist_copy(value, path, seen)
+	local kind = type(value)
+	if not PERSISTABLE[kind] then
+		error("C4:PersistSetValue: cannot persist a " .. kind .. " (" .. path .. ")", 3)
+	end
+	if kind ~= "table" then
+		return value
+	end
+	seen = seen or {}
+	assert(not seen[value], "C4:PersistSetValue: the table holds itself (" .. path .. ")")
+	seen[value] = true
+	local out = {}
+	for k, v in pairs(value) do
+		out[persist_copy(k, path .. " key", seen)] = persist_copy(v, path .. "." .. tostring(k), seen)
+	end
+	seen[value] = nil
+	return out
+end
+
+-- Room variables [SDK 36_variable/_12-ListofRoomVariables.md: the list
+-- starts at 1000; the house room answers ids up to 1038, of which
+-- docs/research/controller-probes-2026-12-04.md K1 lists the ones the
+-- companion reads]. A room has every id from 1000 to 1038 [assumed: the ids
+-- in between exist on every room]; the defaults are those of a room that is
+-- off: 1000 CURRENT_SELECTED_DEVICE "0" [verified: probes K1, K3], 1002
+-- CURRENT_VIDEO_DEVICE "0" and 1010 POWER_STATE "0" [verified: probes K3],
+-- 1001 CURRENT_AUDIO_DEVICE "0", 1026 ROOMOFF_IS_LINKED "0" and 1027
+-- SELECTIONS_LINKED "0" [assumed: a room linked to nothing], every other
+-- one "" [assumed].
+local FIRST_ROOM_VARIABLE, LAST_ROOM_VARIABLE = 1000, 1038
+local ROOM_VARIABLE_DEFAULTS = { [1000] = "0", [1001] = "0", [1002] = "0", [1010] = "0", [1026] = "0", [1027] = "0" }
+fake.room_variable_ids = {
+	CURRENT_SELECTED_DEVICE = 1000,
+	CURRENT_AUDIO_DEVICE = 1001,
+	CURRENT_VIDEO_DEVICE = 1002,
+	CURRENT_VIDEO_PATH = 1008,
+	POWER_STATE = 1010,
+	ROOMOFF_IS_LINKED = 1026,
+	SELECTIONS_LINKED = 1027,
+}
+
+local function is_room_variable(var)
+	var = tonumber(var)
+	return var ~= nil and var >= FIRST_ROOM_VARIABLE and var <= LAST_ROOM_VARIABLE and var % 1 == 0
+end
+
+-- What a room answers to C4:SendToDevice. The SDK documents no return value
+-- [SDK 32_serial_network_device/_19-SendToDevice.md], but the house
+-- controller returned these [verified: hardware, OS 3.4.3,
+-- docs/research/controller-probes-2026-12-04.md K2, K4]:
+-- SELECT_VIDEO_DEVICE answers "<device>ID</device>"; GET_WATCH_DEVICES and
+-- GET_LISTEN_DEVICES answer the room's Watch or Listen list as
+-- "<sources><source><id>ID</id><type>TYPE</type></source>...</sources>",
+-- from room.watch / room.listen ({ { id = 9002, type = "HDMI" }, ... }; an
+-- empty list reads "<sources></sources>" [assumed]). Anything else is nil.
+local function room_answer(room, command, params)
+	if command == "SELECT_VIDEO_DEVICE" then
+		return "<device>" .. tostring(params and params.deviceid) .. "</device>"
+	end
+	local list
+	if command == "GET_WATCH_DEVICES" then
+		list = room.watch or {}
+	elseif command == "GET_LISTEN_DEVICES" then
+		list = room.listen or {}
+	else
+		return nil
+	end
+	local parts = { "<sources>" }
+	for _, source in ipairs(list) do
+		parts[#parts + 1] = "<source><id>" .. tostring(source.id) .. "</id><type>" .. tostring(source.type)
+			.. "</type></source>"
+	end
+	parts[#parts + 1] = "</sources>"
+	return table.concat(parts)
 end
 
 -- A C4LuaUrl look-alike: records the request, and lets a spec drive the
@@ -418,13 +623,18 @@ local function new_c4(env)
 		transfers = {},
 		timers = {},
 		persist = {},
+		persist_encrypted = {},  -- name → true when PersistSetValue was told to encrypt it
 		property_lists = {},
 		property_attribs = {},  -- name → 1 hidden, 0 shown (SetPropertyAttribs)
+		-- What SendToDevice returns, per command: a value, or a function(id,
+		-- command, params) whose result is returned; see SendToDevice.
+		send_results = {},
 	}
 
 	local function record(name, ...)
 		table.insert(c4.calls, { name = name, args = { ... } })
 	end
+
 
 	function c4:UpdateProperty(name, value)
 		record("UpdateProperty", name, value)
@@ -497,7 +707,14 @@ local function new_c4(env)
 		return new_transfer(c4)
 	end
 
-	-- `due` is the time (c4.now_ms) the timer falls due, for c4.advance.
+	-- C4:SetTimer(delay, callback, repeat) answers a timer whose Cancel()
+	-- stops it; the callback gets the timer and, for a repeating one, the
+	-- number of firings Director skipped (always 0 here) [SDK
+	-- 34_timer/_1-SetTimer.md, the timer API the SDK documents; the older
+	-- AddTimer / KillTimer / OnTimerExpired appear there only as what SetTimer
+	-- replaces, so the fake has none of them]. c4.fire_timers and c4.advance
+	-- (below) make them fall due. `due` is the time (c4.now_ms) the timer
+	-- falls due, for c4.advance.
 	function c4:SetTimer(delay_ms, callback, repeating)
 		assert(delay_ms > 0, "timer delay must be > 0")
 		local timer = { delay = delay_ms, callback = callback, repeating = repeating or false, active = true,
@@ -510,14 +727,35 @@ local function new_c4(env)
 		return timer
 	end
 
+	-- Persistence [SDK 26.5_persistence/_4-PersistSetValue.md,
+	-- _3-PersistGetValue.md, _2-PersistDeleteValue.md, _1-PersistDeleteAll.md]:
+	-- c4.persist[name] holds a copy of the value stored (a later change to the
+	-- driver's table does not reach it) and PersistGetValue answers a copy, or
+	-- nil for a name never stored. A value of a kind the SDK says it cannot
+	-- store raises (see persist_copy). c4.persist_encrypted[name] is true for
+	-- a value stored with encrypted = true, so a spec can check that secrets
+	-- were; what the controller answers when the flag of a read differs from
+	-- that of the write is not documented, and the fake answers the value.
 	function c4:PersistSetValue(name, value, encrypted)
 		record("PersistSetValue", name, value, encrypted or false)
-		c4.persist[name] = value
+		assert(type(name) == "string", "C4:PersistSetValue: the name is a string")
+		c4.persist[name] = persist_copy(value, name)
+		c4.persist_encrypted[name] = encrypted and true or nil
 	end
 
 	function c4:PersistGetValue(name, encrypted)
 		record("PersistGetValue", name, encrypted or false)
-		return c4.persist[name]
+		local value = c4.persist[name]
+		if type(value) == "table" then
+			return persist_copy(value, name)
+		end
+		return value
+	end
+
+	function c4:PersistDeleteAll()
+		record("PersistDeleteAll")
+		for name in pairs(c4.persist) do c4.persist[name] = nil end
+		for name in pairs(c4.persist_encrypted) do c4.persist_encrypted[name] = nil end
 	end
 
 	-- Director's version table [SDK 5_director_command/_2-GetVersionInfo];
@@ -535,6 +773,7 @@ local function new_c4(env)
 	function c4:PersistDeleteValue(name)
 		record("PersistDeleteValue", name)
 		c4.persist[name] = nil
+		c4.persist_encrypted[name] = nil
 	end
 
 	-- File API: one name -> contents table per alias directory, with the
@@ -759,11 +998,24 @@ local function new_c4(env)
 	-- inside the register call, the harder case [assumed]), then at every
 	-- fake.set_variable. A device not in the project raises (the API "will fail
 	-- if the variable does not exist"; how it fails is [assumed]).
-	-- c4.listeners["id:var"] = true while watched.
+	-- A room of the project is watched the same way [SDK
+	-- 36_variable/_12-ListofRoomVariables.md, its example watches 1000 and
+	-- 1019 of C4:RoomGetId(); verified: hardware, OS 3.4.3,
+	-- docs/research/controller-probes-2026-12-04.md K1: the listener is set
+	-- and the first call comes at once with the current value]; an id outside
+	-- the room's variables (1000 to 1038) raises.
+	-- c4.listeners["id:var"] = true while watched. Unregistering what is not
+	-- watched does nothing (the SDK's own example unregisters first [SDK
+	-- 36_variable/_10-RegisterVariableListener.md]).
 	c4.listeners = {}
 	function c4:RegisterVariableListener(id, var)
 		record("RegisterVariableListener", id, var)
-		assert(fake.project.devices[id], "C4:RegisterVariableListener: no device " .. tostring(id))
+		if fake.project.rooms[id] and not fake.project.devices[id] then
+			assert(is_room_variable(var), "C4:RegisterVariableListener: room " .. tostring(id)
+				.. " has no variable " .. tostring(var))
+		else
+			assert(fake.project.devices[id], "C4:RegisterVariableListener: no device " .. tostring(id))
+		end
 		c4.listeners[tostring(id) .. ":" .. tostring(var)] = true
 		if type(env.OnWatchedVariableChanged) == "function" then
 			env.OnWatchedVariableChanged(id, var, fake.variable_value(id, var))
@@ -773,6 +1025,12 @@ local function new_c4(env)
 	function c4:UnregisterVariableListener(id, var)
 		record("UnregisterVariableListener", id, var)
 		c4.listeners[tostring(id) .. ":" .. tostring(var)] = nil
+	end
+
+	-- [SDK 36_variable/_10.5-UnRegisterAllVariableListeners.md, from OS 3.3.0.]
+	function c4:UnregisterAllVariableListeners()
+		record("UnregisterAllVariableListeners")
+		for key in pairs(c4.listeners) do c4.listeners[key] = nil end
 	end
 
 	-- id -> name of the devices using that driver file [verified: API 25/_4
@@ -836,6 +1094,12 @@ local function new_c4(env)
 
 	-- allowEmptyValues and logCommand are optional (API 32/_19); logCommand
 	-- is nil when the caller left it out (Director then logs the message).
+	-- The SDK documents no return value, but the controller returns one for
+	-- some commands (room_answer above). What it returns here:
+	-- c4.send_results[command] when a spec set it (a function is called with
+	-- id, command, params and its result returned), else a room's own answer
+	-- when the id is a room of the project, else nil. The message is recorded
+	-- (c4.sent) and queued for fake.pump() either way.
 	function c4:SendToDevice(id, command, params, allow_empty, log_command)
 		record("SendToDevice", id, command, params)
 		-- The two flags are readable (m.log_command) but not keys of the
@@ -844,6 +1108,17 @@ local function new_c4(env)
 			{ __index = { allow_empty = allow_empty, log_command = log_command } })
 		table.insert(c4.sent, message)
 		table.insert(c4.outbox, message)
+		local result = c4.send_results[command]
+		if type(result) == "function" then
+			return result(id, command, params)
+		elseif result ~= nil then
+			return result
+		end
+		local room = not fake.project.devices[id] and fake.project.rooms[id]
+		if room then
+			return room_answer(room, command, params)
+		end
+		return nil
 	end
 
 	-- Colour conversions, approximations of the controller's: Kim et al.
@@ -989,11 +1264,28 @@ local function new_c4(env)
 		var.value = value
 	end
 
-	-- [verified: API 7/_4]; c4.events_fired lists the event ids in order.
+	-- C4:FireEventByID(id) [verified: API 7/_4] and C4:FireEvent(name) [SDK
+	-- 7_event/_3-FireEvent.md: an event of the driver, by its name].
+	-- c4.events_fired lists every event fired, in order: the id or the name
+	-- as given. c4.declared_events is the <events> of the loaded driver's
+	-- driver.xml (fake.load_driver sets it; nil for install_c4 or a driver
+	-- without <events>): while it is set, an event it does not declare raises,
+	-- to catch a misspelt name [assumed: the controller would only log it].
 	c4.events_fired = {}
 	function c4:FireEventByID(id)
 		record("FireEventByID", id)
+		if c4.declared_events then
+			assert(c4.declared_events.ids[tonumber(id)], "C4:FireEventByID: driver.xml declares no event " .. tostring(id))
+		end
 		table.insert(c4.events_fired, id)
+	end
+
+	function c4:FireEvent(name)
+		record("FireEvent", name)
+		if c4.declared_events then
+			assert(c4.declared_events.names[name], "C4:FireEvent: driver.xml declares no event named " .. tostring(name))
+		end
+		table.insert(c4.events_fired, name)
 	end
 
 	-- [verified: API 22/_27]: "2026-10-26T14:02:31.120Z", or with an offset
@@ -1216,8 +1508,10 @@ local function register_self(env)
 	return rec
 end
 
--- Back to the default room and the loaded runtimes' own devices.
+-- Back to the default room and the loaded runtimes' own devices; rooms play
+-- their part of SELECT_VIDEO_DEVICE and ROOM_OFF again (play_room).
 function fake.reset_project()
+	fake.rooms_follow_commands = true
 	fake.project = {
 		rooms = { [DEFAULT_ROOM_ID] = { name = DEFAULT_ROOM_NAME, floor_id = DEFAULT_FLOOR_ID,
 			floor_name = DEFAULT_FLOOR_NAME } },
@@ -1239,9 +1533,11 @@ end
 
 -- A fake C4 for module-level specs that don't load a whole driver. Also
 -- installs it as the global C4 so the module under test can see it.
-function fake.install_c4(properties)
+-- opts.crypto = true gives it the native crypto calls (fake.install_crypto).
+function fake.install_c4(properties, opts)
 	local env = { Properties = properties or {} }
 	env.C4 = new_c4(env)
+	if opts and opts.crypto then fake.install_crypto(env.C4) end
 	rawset(_G, "C4", env.C4)
 	rawset(_G, "Properties", env.Properties)
 	begin_run(env)
@@ -1301,17 +1597,63 @@ function fake.pair(provider_env, consumer_env, opts)
 	return c.device_id
 end
 
+-- A room's part when a queued message reaches it, while
+-- fake.rooms_follow_commands is true (the default; a spec that plays the
+-- room itself sets it false). SELECT_VIDEO_DEVICE { deviceid = ID } and
+-- ROOM_OFF change the room's variables in the order measured on the house
+-- controller [verified: hardware, OS 3.4.3,
+-- docs/research/controller-probes-2026-12-04.md K2: 1000 and 1002 become the
+-- device, then 1010 POWER_STATE "1"; K3: 1010 "0", then 1002 and 1000 "0";
+-- the video path 1008 changes too, but its format was not recorded, so the
+-- fake leaves it alone]. Only a variable whose value changes is set, and
+-- every listener hears each one [assumed: Director tells listeners of
+-- changes only]. Other commands change nothing. True when the room took the
+-- message.
+local function play_room(m)
+	local changes
+	if m.command == "SELECT_VIDEO_DEVICE" then
+		local device = m.params and tonumber(m.params.deviceid)
+		if not device then return true end
+		changes = { { 1000, tostring(device) }, { 1002, tostring(device) }, { 1010, "1" } }
+	elseif m.command == "ROOM_OFF" then
+		changes = { { 1010, "0" }, { 1002, "0" }, { 1000, "0" } }
+	else
+		return true
+	end
+	for _, change in ipairs(changes) do
+		if fake.variable_value(m.id, change[1]) ~= change[2] then
+			fake.set_variable(m.id, change[1], change[2])
+		end
+	end
+	return true
+end
+
+-- At most MAX_DELIVERIES messages are delivered in one fake.pump (or one
+-- delete): more are taken for a loop between drivers, or a driver and a
+-- room, answering each other, and raise. A loop between the stock driver and
+-- ours is a bug (CLAUDE.md, "Edge cases before automation").
+local MAX_DELIVERIES = 10000
+
 -- Deliver the queued SendToDevice messages of one runtime (fake.pump's loop body).
-local function drain_outbox(env)
+local function drain_outbox(env, budget)
+	budget = budget or { left = MAX_DELIVERIES }
 	local delivered = 0
 	local outbox = env.C4.outbox
 	while #outbox > 0 do
+		budget.left = budget.left - 1
+		if budget.left < 0 then
+			error("fake.pump: more than " .. MAX_DELIVERIES .. " messages delivered at once; drivers (or a driver"
+				.. " and a room) answering each other in a loop?", 0)
+		end
 		local m = table.remove(outbox, 1)
 		local target = env_for(m.id)
 		if target and type(target.ExecuteCommand) == "function" then
 			local params = {}
 			for k, v in pairs(m.params or {}) do params[k] = tostring(v) end
 			fake.as(target, target.ExecuteCommand, m.command, params)
+			delivered = delivered + 1
+		elseif not target and not fake.project.devices[m.id] and fake.project.rooms[m.id]
+				and fake.rooms_follow_commands and play_room(m) then
 			delivered = delivered + 1
 		end
 	end
@@ -1321,13 +1663,16 @@ end
 -- Deliver queued SendToDevice messages between paired drivers through the
 -- receiver's ExecuteCommand, with every param value stringified as Director
 -- hands them over. Repeats until nothing is queued. Returns the count.
+-- Messages to a room of the project play the room's part (play_room
+-- above); MAX_DELIVERIES caps one pump.
 function fake.pump()
 	local delivered = 0
 	local progress = true
+	local budget = { left = MAX_DELIVERIES }
 	while progress do
 		progress = false
 		for _, env in ipairs(envs) do
-			local n = drain_outbox(env)
+			local n = drain_outbox(env, budget)
 			if n > 0 then
 				delivered = delivered + n
 				progress = true
@@ -1340,7 +1685,9 @@ end
 -- Load a driver.lua into a fresh environment, the way Director would.
 -- `driver` is a directory under src/ ("appletv_companion"); `properties`
 -- overrides the defaults from driver.xml; opts.device_id sets
--- C4:GetDeviceID(). Returns the environment (driver globals) and the fake C4.
+-- C4:GetDeviceID(); opts.crypto = true gives it the native crypto calls
+-- (fake.install_crypto). Returns the environment (driver globals) and the
+-- fake C4.
 function fake.load_driver(driver, properties, opts)
 	forget_driver_modules()
 
@@ -1352,7 +1699,9 @@ function fake.load_driver(driver, properties, opts)
 	end
 	env.C4 = new_c4(env)
 	env.C4.driver_file = driver .. ".c4z"
+	env.C4.declared_events = fake.declared_events(driver_xml(driver))
 	if opts and opts.device_id then env.C4.device_id = opts.device_id end
+	if opts and opts.crypto then fake.install_crypto(env.C4) end
 	env._G = env
 	begin_run(env)
 
@@ -1410,32 +1759,47 @@ function fake.set_code_items(id, event, items)
 	rec.code_items[event] = items
 end
 
--- A device variable's value as Director would report it: what
--- fake.set_variable set, else "0" for a light_v2 proxy's Light State (1000),
--- else "".
+-- A device or room variable's value as Director would report it: what
+-- fake.set_variable (or a spec, in rec.variables) set, else "0" for a
+-- light_v2 proxy's Light State (1000), else a room's default (the
+-- ROOM_VARIABLE_DEFAULTS of a room that is off), else "". A device id wins
+-- over a room of the same id.
 function fake.variable_value(id, var)
 	local rec = fake.project.devices[id]
-	local vars = rec and rec.variables
-	if vars and vars[var] ~= nil then
-		return vars[var]
+	local room = not rec and fake.project.rooms[id]
+	local vars = (rec or room or {}).variables
+	local key = tonumber(var) or var
+	if vars and vars[key] ~= nil then
+		return vars[key]
 	end
 	if rec and rec.c4i == "light_v2.c4i" and var == 1000 then
 		return "0"
 	end
+	if room and is_room_variable(var) then
+		return ROOM_VARIABLE_DEFAULTS[tonumber(var)] or ""
+	end
 	return ""
 end
 
--- Change a device variable; every loaded driver watching it hears
--- OnWatchedVariableChanged(id, var, value), with its globals in place.
+-- Change a device's or a room's variable; every loaded driver watching it
+-- hears OnWatchedVariableChanged(id, var, value), with its globals in place.
+-- The value is kept and delivered as a string, as Director hands it over
+-- [SDK 36_variable/_9-OnWatchedVariableChanged.md: strValue]. A room has the
+-- variables 1000 to 1038 only.
 function fake.set_variable(id, var, value)
-	local rec = assert(fake.project.devices[id], "fake.set_variable: unknown device " .. tostring(id))
+	local rec = fake.project.devices[id]
+	if not rec then
+		rec = assert(fake.project.rooms[id], "fake.set_variable: unknown device or room " .. tostring(id))
+		assert(is_room_variable(var), "fake.set_variable: room " .. tostring(id) .. " has no variable " .. tostring(var))
+	end
+	value = tostring(value)
 	rec.variables = rec.variables or {}
-	rec.variables[var] = value
+	rec.variables[tonumber(var) or var] = value
 	for _, env in ipairs(envs) do
 		local c4 = env.C4
 		if not c4.removed and c4.listeners and c4.listeners[tostring(id) .. ":" .. tostring(var)]
 			and type(env.OnWatchedVariableChanged) == "function" then
-			as(env, env.OnWatchedVariableChanged, id, var, value)
+			as(env, env.OnWatchedVariableChanged, id, tonumber(var) or var, value)
 		end
 	end
 end

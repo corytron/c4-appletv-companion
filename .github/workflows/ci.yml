@@ -43,11 +43,11 @@ jobs:
       # 11). The versions are those current on luarocks.org on 2026-10-25,
       # pinned then in the Hue project and run by the VM. release.yml has the
       # same list; to move a rock, read its changes and change both files in
-      # one pull request.
+      # one pull request. libssl-dev is for lua-openssl, the step after.
       - name: Install Lua 5.1, luarocks, luacheck, busted and dkjson
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks libssl-dev
           rock() { sudo luarocks --lua-version=5.1 install --deps-mode=none "$1" "$2"; }
           rock argparse 0.7.2-1
           rock luafilesystem 1.9.0-1
@@ -65,6 +65,15 @@ jobs:
           luac5.1 -v
           luacheck --version
           busted --version
+
+      # lua-openssl 0.8.5, the controller's version (docs/v1-design.md,
+      # sections 2 and 3.6), which the crypto specs run on: tools/setup-checks.sh
+      # builds it from its source rock, pinned by sha256 there (one place for
+      # the VM, this job and release.yml), against the libssl-dev above, into
+      # ~/.luarocks, where tools/parallel.py busted finds it. lua-test fails
+      # with how to fix it when `require "openssl"` does not load.
+      - name: Install lua-openssl 0.8.5 (its source rock pinned by sha256)
+        run: tools/setup-checks.sh --lua-openssl
 
       # lua-limits compiles every src/ Lua file with luac5.1 (the lua5.1 package
       # installs it) and fails when a function nears Lua 5.1's limits of 200

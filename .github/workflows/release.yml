@@ -216,11 +216,11 @@ jobs:
       # The same pinned rocks as ci.yml (the reasons, and how to move a pin,
       # are written there): every rock at an exact version, its dependencies
       # included, with --deps-mode=none so that luarocks fetches nothing this
-      # list does not name.
+      # list does not name. libssl-dev is for lua-openssl, the step after.
       - name: Install Lua 5.1, luarocks and the pinned rocks
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+          sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks libssl-dev
           rock() { sudo luarocks --lua-version=5.1 install --deps-mode=none "$1" "$2"; }
           rock argparse 0.7.2-1
           rock luafilesystem 1.9.0-1
@@ -234,6 +234,11 @@ jobs:
           rock penlight 1.15.0-1
           rock mediator_lua 1.1.2-0
           rock busted 2.3.0-1
+
+      # As in ci.yml: lua-openssl 0.8.5 for the crypto specs, from its source
+      # rock pinned by sha256 in tools/setup-checks.sh.
+      - name: Install lua-openssl 0.8.5 (its source rock pinned by sha256)
+        run: tools/setup-checks.sh --lua-openssl
 
       - name: Lint, test and Lua limits (luacheck, busted, luac5.1)
         run: tools/check.sh --strict --only lua-lint lua-test lua-limits

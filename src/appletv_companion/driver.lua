@@ -1,13 +1,13 @@
--- Apple TV Companion driver: the skeleton of the scaffold (#1,
--- docs/scaffold-design.md section 4). It proves the pipeline (lint, tests,
--- the package, the Documentation tab) and talks to no Apple TV: its rows are
--- Driver Version and Debug Mode, and in a dev build Dev Server, which starts
--- the dev loop (docs/dev-loop.md). The v1 contract (docs/design.md, #2)
--- replaces it; it is never installed on the house.
+-- Apple TV Companion driver (#2, docs/v1-design.md): follows the Apple TV's
+-- real power state over Apple's Companion protocol and drives one room with
+-- it. This file wires Director's entry points; everything the driver does is
+-- atv/app.lua's (the glue of the contract's section 3.8), over the modules of
+-- its section 3. The dev loop (docs/dev-loop.md) hooks in as the scaffold
+-- (#1, docs/scaffold-design.md section 4) wired it.
 --
 -- Ported from corytron/c4-awolvision-driver@33f0eb4
 -- src/awol_projector/driver.lua, that project's scaffold driver, with this
--- driver's names; the code is unchanged. It was wired the way the owner's
+-- driver's names; that skeleton is kept as it was. It was wired the way the owner's
 -- Modern Forms skeleton was (corytron/c4-modernforms-driver at 8c47453): the
 -- DriverWorks entry points go through common/dispatch.lua, the log through
 -- common/log.lua, and the dev loop hooks in through a guarded require of
@@ -27,10 +27,13 @@
 --
 -- UpdateProperty, SetTimer and GetDriverConfigInfo are not safe before
 -- OnDriverLateInit; AllowExecute is [verified: API
--- 22_miscellaneous/_25.2-SafeUsageTable.md, _2-AllowExecute.md].
+-- 22_miscellaneous/_25.2-SafeUsageTable.md, _2-AllowExecute.md], and so is
+-- AddVariable, which only OnDriverInit may call [API 36_variable/_1].
 
 local log = require("common.log")
 local dispatch = require("common.dispatch")
+local transport = require("atv.transport")
+local app_module = require("atv.app")
 
 -- Prefix of every line this driver logs.
 local LOG_PREFIX = "Apple TV Companion"
@@ -151,6 +154,69 @@ if devloop then
 			devloop.start(host)
 		end
 	end
+	-- The driver's development commands (atv/devcmds.lua, dev builds only),
+	-- reachable only through a signed devctl.py `run`; handed over at every
+	-- load, a reload's included (docs/dev-loop.md, "Development commands").
+	local devcmds = optional("atv.devcmds")
+	devloop.set_signed_commands(devcmds and devcmds.handlers or nil)
+end
+
+-- The companion ----------------------------------------------------------------
+-- One app per load (atv/app.lua): a reload of the dev loop runs this file
+-- again and makes a new one, after OnDriverDestroyed stopped the old one.
+
+local app = app_module.new()
+
+-- Its rows and actions, by name, through the dispatcher.
+for _, name in ipairs(app_module.PROPERTIES) do
+	dispatch.properties[(name:gsub("%s+", "_"))] = function(value)
+		app:property(name, value)
+	end
+end
+for _, name in pairs(app_module.ACTIONS) do
+	dispatch.actions[(name:gsub("%s+", "_"))] = function()
+		app:action(name)
+	end
+end
+
+-- The dev loop ships log lines off the controller: none may carry the
+-- pairing's secret key or a session key (atv/store.lua's redactor,
+-- devloop.set_redactor in common/devloop.lua).
+if devloop and type(devloop.set_redactor) == "function" then
+	devloop.set_redactor(app:redactor())
+end
+
+local function guarded(what, fn, ...)
+	local ok, result = pcall(fn, ...)
+	if not ok then
+		log.error("%s failed: %s", what, tostring(result))
+		return nil
+	end
+	return result
+end
+
+-- The mDNS answers arrive on the transport's network binding [API
+-- 32_serial_network_device/_15-ReceivedFromNetwork.md, _27-OnConnectionStatusChanged.md];
+-- the TCP client has callbacks of its own. The transport says whether a
+-- message was its binding's; there is no other binding.
+function ReceivedFromNetwork(binding, port, data, from)
+	if not guarded("ReceivedFromNetwork", transport.received_from_network, binding, port, data, from) then
+		log.debug("ReceivedFromNetwork on binding %s ignored", tostring(binding))
+	end
+end
+
+function OnConnectionStatusChanged(binding, port, status)
+	guarded("OnConnectionStatusChanged", transport.connection_status_changed, binding, port, status)
+end
+
+-- The room's variables [API 36_variable/_9-OnWatchedVariableChanged.md].
+function OnWatchedVariableChanged(device, variable, value)
+	guarded("OnWatchedVariableChanged", app.watched, app, device, variable, value)
+end
+
+-- The conditionals of driver.xml [FUND 10_conditionals/_4-USINGTHETESTCONDITIONFUNCTION.md].
+function TestCondition(name, params)
+	return guarded("TestCondition", app.test_condition, app, name, params) == true
 end
 
 -- Lifecycle ----------------------------------------------------------------
@@ -161,21 +227,23 @@ dispatch.install(_G)
 -- the SDK says it is locked by default [verified: API
 -- 22_miscellaneous/_2-AllowExecute.md, callable in OnDriverInit]; a dev build
 -- keeps the window dp3 --allowexecute opens for it, and a driver that does
--- not say which it is (the specs) is left as it is.
+-- not say which it is (the specs) is left as it is. Then the variables, which
+-- must be added here, always in the same order [API 36_variable/_1].
 function OnDriverInit()
-	if build_kind ~= "release" or type(C4.AllowExecute) ~= "function" then
-		return
+	if build_kind == "release" and type(C4.AllowExecute) == "function" then
+		local ok, err = pcall(C4.AllowExecute, C4, false)
+		if not ok then
+			log.warn("C4:AllowExecute(false) failed: %s", tostring(err))
+		end
 	end
-	local ok, err = pcall(C4.AllowExecute, C4, false)
-	if not ok then
-		log.warn("C4:AllowExecute(false) failed: %s", tostring(err))
-	end
+	guarded("OnDriverInit", app.init, app)
 end
 
 function OnDriverLateInit()
 	dispatch.replay_properties(Properties)
 	show_driver_version(1)
 	late_init_done = true
+	guarded("OnDriverLateInit", app.late_init, app)
 	-- Dev builds: the dev loop starts last, so a reload pushed through it
 	-- sees a fully initialised driver.
 	if devloop then
@@ -192,4 +260,5 @@ end
 -- 22_miscellaneous/_24-OnDriverDestroyed.md].
 function OnDriverDestroyed()
 	cancel_version_timer()
+	guarded("OnDriverDestroyed", app.destroy, app)
 end

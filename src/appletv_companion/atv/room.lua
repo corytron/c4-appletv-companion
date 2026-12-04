@@ -1,0 +1,848 @@
+-- The room logic of the Apple TV companion (#2): docs/v1-design.md §1 item 4
+-- and §3.5, under the owner's decisions of docs/design.md §4 (Q8 to Q16) and
+-- the rows of docs/edge-cases-control4.md (EC4) and
+-- docs/edge-cases-appletv.md (ECA) that apply to one room per driver (Q3).
+-- A pure state machine: no globals, no C4; everything it does goes through
+-- what it is given.
+--
+--   local r = room.new{ actions = {...}, timers = {...}, clock = fn, log = log }
+--
+-- Inputs:
+--   r:on_power(state, origin)  state "asleep" | "awake" | "screensaver" |
+--                     "idle" | "unknown" (companion.lua's names; case is
+--                     ignored). origin:
+--                       "first"      the first reading after a connect at
+--                                    driver start (or after pairing): a
+--                                    baseline, nothing is done (G1, L2)
+--                       "reconnect"  the first reading after a reconnect of
+--                                    the same running driver (N10, L4)
+--                       "push"       a state the box pushed
+--                       "lost"       the connection dropped (state ignored):
+--                                    power shows Unknown (F3)
+--                     A "push" while no connection is known counts as the
+--                     first reading of a new one, and a reading of
+--                     "unknown" leaves the connection waiting for its first
+--                     known state, which is then that reading (G1).
+--                     → true, or nil and a reason for an unknown origin.
+--   r:on_room_variable(var, value)  a value of the room's variable `var`
+--                     (its id 1000, 1010, 1026, 1027, 1030 or its name);
+--                     → true when the variable is one this module reads.
+--                     The first value of 1000 is a baseline (EC4 §1.3).
+--   r:on_settings(t)  merges the settings `t` holds (keys below, or the
+--                     Composer property names); a value that does not parse
+--                     keeps the previous one.
+--   r:snapshot()      a copy of the state, for Status rows and the specs
+--                     (power, connected, selected, on_atv, the settings,
+--                     pending = { hold, room_off, box_sleep, verify },
+--                     wake_cause "control4" | "other" of the last pushed
+--                     wake, wake_wanted, paused_ms, unknown_pushes, ...)
+--   r:stop()          every pending action dropped (said in Last Action when
+--                     there was one, L3); later input is ignored
+--
+-- Settings (defaults are v1-design §4's):
+--   automation           Room Automation, default false (Off): with it Off
+--                        nothing is sent, events and variables still fire
+--                        (EC4 D1, §5 rule 11)
+--   switch_from_other    Switch From Another Source, default false (Q8)
+--   room_off_delay_s     Room Off Delay (s), 0 to 300, default 5 (Q9)
+--   sleep_at_room_off    Sleep At Room Off, default true (Q10)
+--   wake_on_room_select  Wake On Room Select, default true (Q13)
+--   proxy_id             the stock Apple TV's media_player proxy id, the value
+--                        variable 1000 holds while the room is on it; 0 or
+--                        false for none (then nothing acts: L5, L6)
+--   room_id              the room's id; 0 or false for none. A change starts
+--                        the room's state again from a baseline (L9)
+--
+-- Outputs, through `actions` (each optional, each called under pcall):
+--   select_room()     SELECT_VIDEO_DEVICE {deviceid = proxy} to the room
+--   room_off()        ROOM_OFF to the room
+--   sleep_box()       Companion HID Sleep
+--   wake_box()        Companion HID Wake
+--   fire_event(name)  one of room.EVENTS
+--   set_variable(name, value)  POWER_STATE ("ASLEEP", "AWAKE",
+--                     "SCREENSAVER", "IDLE", "UNKNOWN") and AWAKE ("1" or
+--                     "0"), only when the value changes
+--   last_action(text) one undated line, what was or was not done and why
+--                     (the driver adds the date)
+-- `timers.after(ms, fn) → handle` arms a one-shot timer; `timers.cancel(handle)`
+-- cancels it (or, without it, handle:cancel() or handle:Cancel()). Every
+-- callback also checks it is still the one armed, so a late one returns.
+-- `clock()` → milliseconds, monotonic. `log` (optional): debug, info, warn.
+--
+-- The rules (row ids of EC4 and ECA):
+--   Wake (a pushed Off → On, G2): the event "Apple TV Woke" fires. The room
+--     is turned on only if the wake is not Control4's (C3: within
+--     C4_WAKE_WINDOW_MS after the room selected the Apple TV; G5: after this
+--     driver's own wake or sleep), not within ROOM_OFF_QUIET_MS after a
+--     Room Off (whatever the room was on, but not this driver's own) or the
+--     room leaving the Apple TV (C4: a person's Room Off wins), not within
+--     CONNECT_QUIET_MS after a connect (G4), and the room is off (R1), or on
+--     another source with Switch From Another Source = Yes and no media
+--     scene (R2, R7); never when it is already on the Apple TV (R3). Linked
+--     rooms are acted on anyway (Q15, R6). The select waits WAKE_HOLD_MS for
+--     the wake to hold (S5, F1); any change of the room meanwhile cancels it
+--     (C7).
+--   Sleep (a pushed On → Off): the event "Apple TV Slept" fires. If the room
+--     is on the Apple TV, it is turned off after Room Off Delay, only if the
+--     box is still asleep and the room still on the Apple TV then (S1, S4,
+--     Q9); a wake inside the delay cancels it (S3); a room on another source
+--     is left alone (S2).
+--   Room Off (variable 1000 from the Apple TV to 0, not this driver's): with
+--     Sleep At Room Off, an awake box is put to sleep after SLEEP_GUARD_MS if
+--     the room does not use it again by then (C1, Q10); a switch to another
+--     source does not sleep it (Q10b).
+--   The room selects the Apple TV (1000 to the proxy, not this driver's):
+--     with Wake On Room Select, an asleep box is woken, and that wake is
+--     marked as this driver's (C2, G5). A selection that cannot be sent at
+--     once (no connection, no known state yet, or this driver's sleep still
+--     landing) is kept for C4_WAKE_WINDOW_MS and sent at the next reading
+--     that shows the box asleep, while the room still uses it (N4); it also
+--     takes the place of the room off such a reading would start. A pending
+--     box sleep is dropped (the person's selection wins).
+--   Across a reconnect (N10): asleep after awake is believed (the event
+--     fires and the room off runs with its full delay); awake after asleep
+--     turns nothing on and fires nothing; the first reading at start acts on
+--     nothing at all (G1, L2).
+--   Never repeat a command (EC4 §2.3, C5): a select or Room Off is sent only
+--     when the room is not already in that state, and is verified within
+--     VERIFY_MS (the events "Turned Room On" and "Turned Room Off" fire on
+--     that confirmation; a miss is said in Last Action, L10); a box command
+--     is not sent again while the previous one has not shown in the box's
+--     state within C4_WAKE_WINDOW_MS.
+--   At most CAP_ACTIONS automatic room commands in CAP_WINDOW_MS, then room
+--     commands pause for CAP_PAUSE_MS (EC4 F2).
+--   Screensaver and idle count as on (Q11, P6, P7); an unknown pushed value
+--     is ignored and the last state kept (G3, P8); a lost connection shows
+--     Unknown, drops a pending select and keeps a room off already decided
+--     on a pushed sleep (F3).
+
+local num = require("common.num")
+
+local room = {}
+
+local R = {}
+R.__index = R
+
+room.WAKE_HOLD_MS = 1000         -- EC4 §3: the wake must hold this long before a select
+room.C4_WAKE_WINDOW_MS = 20000   -- EC4 C3, ECA G5; our Wake is pushed ~5.2 s later, the stock Menu tap's ~6 s
+room.ROOM_OFF_QUIET_MS = 20000   -- EC4 C4: no wake turns the room on this soon after a Room Off
+room.CONNECT_QUIET_MS = 20000    -- ECA G4
+room.VERIFY_MS = 5000            -- EC4 §2.3; the room followed within ~40 ms on the house (K2, K3)
+room.SLEEP_GUARD_MS = 5000       -- EC4 C1: after a Room Off, before the box is put to sleep (owner, 2026-12-04: 5 s)
+room.CAP_ACTIONS = 4             -- EC4 F2
+room.CAP_WINDOW_MS = 600000
+room.CAP_PAUSE_MS = 1800000
+room.ROOM_OFF_DELAY_DEFAULT_S = 5   -- owner Q9
+room.ROOM_OFF_DELAY_MAX_S = 300
+room.ID_MAX = 2147483647
+
+room.EVENTS = {
+	WOKE = "Apple TV Woke",
+	SLEPT = "Apple TV Slept",
+	ROOM_ON = "Turned Room On",
+	ROOM_OFF = "Turned Room Off",
+	PUT_TO_SLEEP = "Put Apple TV To Sleep",
+	WOKE_BOX = "Woke Apple TV",
+}
+
+local CLASS = { asleep = "off", awake = "on", screensaver = "on", idle = "on" }
+
+-- The room's variables this module reads [verified: API
+-- 36_variable/_12-ListofRoomVariables.md for 1000; the house room, K1 in
+-- docs/research/controller-probes-2026-12-04.md, for every id].
+local VARS = {
+	[1000] = "selected", CURRENT_SELECTED_DEVICE = "selected",
+	[1010] = "room_power", POWER_STATE = "room_power",
+	[1026] = "roomoff_linked", ROOMOFF_IS_LINKED = "roomoff_linked",
+	[1027] = "selections_linked", SELECTIONS_LINKED = "selections_linked",
+	[1030] = "media_scene", MEDIA_SCENE_ACTIVE = "media_scene",
+}
+
+-- Composer property names → setting keys.
+local PROPERTY = {
+	["Room Automation"] = "automation",
+	["Switch From Another Source"] = "switch_from_other",
+	["Room Off Delay (s)"] = "room_off_delay_s",
+	["Sleep At Room Off"] = "sleep_at_room_off",
+	["Wake On Room Select"] = "wake_on_room_select",
+	["Room"] = "room_id",
+}
+
+local FLAG = { on = true, yes = true, ["1"] = true, ["true"] = true,
+	off = false, no = false, ["0"] = false, ["false"] = false, [""] = false }
+
+local function nop() end
+local NOLOG = { debug = nop, info = nop, warn = nop }
+
+-- A value from another driver or a property: a whole number 0..ID_MAX, else nil.
+local function parse_id(value)
+	if type(value) == "number" then
+		if value ~= math.floor(value) then return nil end
+		return num.within(value, 0, room.ID_MAX)
+	end
+	if type(value) ~= "string" or #value > 16 then return nil end
+	local digits = value:match("^%s*(%d+)%s*$")
+	return digits and num.within(tonumber(digits), 0, room.ID_MAX) or nil
+end
+
+-- true / false from a boolean, a number or a word; nil when unreadable.
+local function parse_flag(value)
+	if type(value) == "boolean" then return value end
+	if type(value) == "number" then
+		if num.finite(value) == nil then return nil end
+		return value ~= 0
+	end
+	if type(value) ~= "string" or #value > 16 then return nil end
+	return FLAG[value:match("^%s*(.-)%s*$"):lower()]
+end
+
+-- A device id setting: the id, false for none (false, 0 or an empty text),
+-- nil when unreadable (the previous one is kept).
+local function setting_id(value)
+	if value == false then return false end
+	if type(value) == "string" and value:match("^%s*$") then return false end
+	local id = parse_id(value)
+	if id == nil then return nil end
+	return id > 0 and id or false
+end
+
+local function seconds(ms)
+	return string.format("%d s", math.floor((ms or 0) / 1000 + 0.5))
+end
+
+-- Construction ---------------------------------------------------------------
+
+function room.new(opts)
+	opts = opts or {}
+	assert(type(opts.clock) == "function", "room.new: clock is required")
+	assert(type(opts.timers) == "table" and type(opts.timers.after) == "function", "room.new: timers.after is required")
+	local self = setmetatable({}, R)
+	self.a = opts.actions or {}
+	self.t = opts.timers
+	self.clock = opts.clock
+	self.log = opts.log or NOLOG
+	self.cfg = {
+		automation = false,
+		switch_from_other = false,
+		room_off_delay_ms = room.ROOM_OFF_DELAY_DEFAULT_S * 1000,
+		sleep_at_room_off = true,
+		wake_on_room_select = true,
+		proxy_id = nil,
+		room_id = nil,
+	}
+	self.power = "unknown"     -- what POWER_STATE shows
+	self.known = nil           -- the last known class, "on" or "off", kept across a lost connection (N10)
+	self.connected = false
+	self.pending_origin = nil  -- "first" or "reconnect" until a connection's first known reading
+	self.slots = {}            -- armed timers: hold, room_off, box_sleep, verify
+	self.published = {}        -- the variables as last set
+	self.actions_at = {}       -- times of automatic room commands (F2)
+	self.unknown_pushes = 0
+	self:reset_room()
+	return self
+end
+
+function R:reset_room()
+	self.selected = nil
+	self.room_power, self.roomoff_linked, self.selections_linked, self.media_scene = nil, nil, nil, nil
+	self.atv_selected_at, self.quiet_at, self.quiet_why = nil, nil, nil
+	self.want_wake_until = nil
+end
+
+-- Plumbing ---------------------------------------------------------------------
+
+function R:now()
+	return self.clock()
+end
+
+local function within(t, now, window)
+	return t ~= nil and now - t >= 0 and now - t < window
+end
+
+-- Calls an action under pcall: true when it ran without raising (or does not exist: false).
+function R:act(name, ...)
+	local fn = self.a[name]
+	if type(fn) ~= "function" then return false end
+	local ok, err = pcall(fn, ...)
+	if not ok then
+		self.log.warn("room: action %s raised: %s", name, tostring(err))
+	end
+	return ok
+end
+
+function R:say(text)
+	self.log.info("room: %s", text)
+	self:act("last_action", text)
+end
+
+function R:fire(name)
+	self:act("fire_event", name)
+end
+
+function R:publish(name, value)
+	if self.published[name] == value then return end
+	self.published[name] = value
+	self:act("set_variable", name, value)
+end
+
+function R:set_power(state)
+	self.power = state
+	self:publish("POWER_STATE", state:upper())
+	self:publish("AWAKE", CLASS[state] == "on" and "1" or "0")
+end
+
+-- The box's class now: "on", "off", or nil when not connected or not known.
+function R:box()
+	if not self.connected then return nil end
+	return CLASS[self.power]
+end
+
+function R:arm(slot, ms, fn)
+	self:disarm(slot)
+	local entry = {}
+	self.slots[slot] = entry
+	entry.handle = self.t.after(ms, function()
+		if self.stopped or self.slots[slot] ~= entry then return end
+		self.slots[slot] = nil
+		fn(self)
+	end)
+end
+
+-- true when a timer was armed in `slot`.
+function R:disarm(slot)
+	local entry = self.slots[slot]
+	if not entry then return false end
+	self.slots[slot] = nil
+	local h = entry.handle
+	if type(self.t.cancel) == "function" then
+		pcall(self.t.cancel, h)
+	elseif type(h) == "table" then
+		local cancel = h.cancel or h.Cancel
+		if type(cancel) == "function" then pcall(cancel, h) end
+	end
+	return true
+end
+
+function R:on_atv()
+	return self.cfg.proxy_id ~= nil and self.selected == self.cfg.proxy_id
+end
+
+function R:wake_wanted(now)
+	return self.want_wake_until ~= nil and now < self.want_wake_until
+end
+
+-- Settings ---------------------------------------------------------------------
+
+function R:on_settings(t)
+	if self.stopped or type(t) ~= "table" then return end
+	local given = {}
+	for k, v in pairs(t) do
+		given[PROPERTY[k] or k] = v
+	end
+	local cfg = self.cfg
+	for _, key in ipairs({ "automation", "switch_from_other", "sleep_at_room_off", "wake_on_room_select" }) do
+		local f = parse_flag(given[key])
+		if f ~= nil then cfg[key] = f end
+	end
+	local delay = given.room_off_delay_s
+	if delay ~= nil then
+		local s = num.within(delay, 0, room.ROOM_OFF_DELAY_MAX_S)
+		if s ~= nil then
+			cfg.room_off_delay_ms = math.floor(s * 1000 + 0.5)
+		else
+			self.log.warn("room: Room Off Delay %s refused (0 to %d s)", tostring(delay), room.ROOM_OFF_DELAY_MAX_S)
+		end
+	end
+	local proxy = setting_id(given.proxy_id)
+	if proxy ~= nil and (proxy or nil) ~= cfg.proxy_id then
+		cfg.proxy_id = proxy or nil
+		self:drop_pending("the Apple TV device changed")
+	end
+	local room_id = setting_id(given.room_id)
+	if room_id ~= nil and (room_id or nil) ~= cfg.room_id then
+		cfg.room_id = room_id or nil
+		self:drop_pending("the room changed")
+		self:reset_room()
+	end
+	if not cfg.automation then
+		self:drop_pending("Room Automation is Off")
+		self.want_wake_until = nil
+	end
+end
+
+-- Drops every pending action; says so when there was one.
+function R:drop_pending(why)
+	local dropped = {}
+	if self:disarm("hold") then dropped[#dropped + 1] = "the room on" end
+	if self:disarm("room_off") then dropped[#dropped + 1] = "the room off" end
+	if self:disarm("box_sleep") then dropped[#dropped + 1] = "the Apple TV's sleep" end
+	if #dropped > 0 then
+		self:say("Dropped " .. table.concat(dropped, " and ") .. ": " .. why)
+	end
+end
+
+-- The box ------------------------------------------------------------------------
+
+local ORIGINS = { first = true, reconnect = true, push = true, lost = true }
+
+function R:on_power(state, origin)
+	if not ORIGINS[origin] then
+		return nil, "unknown origin " .. tostring(origin)
+	end
+	if self.stopped then return true end
+	if origin == "lost" then
+		self:lost()
+		return true
+	end
+	state = type(state) == "string" and state:lower() or "unknown"
+	if not CLASS[state] then state = "unknown" end
+	local now = self:now()
+	if origin ~= "push" or not self.connected then
+		if origin == "push" then
+			origin = self.known and "reconnect" or "first"
+		end
+		self.connected, self.connected_at = true, now
+		self.pending_origin = (origin == "reconnect" and self.known) and "reconnect" or "first"
+	end
+	if state == "unknown" then
+		if self.pending_origin == nil then
+			-- G3, P8: an unknown pushed value; the last state is kept.
+			self.unknown_pushes = self.unknown_pushes + 1
+			self.log.warn("room: unknown power value pushed; kept %s", self.power)
+		end
+		return true
+	end
+	local kind = self.pending_origin or "push"
+	self.pending_origin = nil
+	if kind == "first" then
+		self:reading(state, now)
+	elseif kind == "reconnect" then
+		self:reconnect_reading(state, now)
+	else
+		self:pushed(state, now)
+	end
+	return true
+end
+
+function R:lost()
+	local was = self.connected
+	self.connected, self.pending_origin = false, nil
+	self:set_power("unknown")
+	if was and self:disarm("hold") then
+		self:say("Room left off: the connection to the Apple TV dropped before the room was turned on")
+	end
+end
+
+-- A first reading (G1, L2): shown, nothing acts, except a wake the room
+-- asked for and that could not be sent yet (C2, N4).
+function R:reading(state, now)
+	self:set_power(state)
+	self.known = CLASS[state]
+	self:disarm("hold")
+	if self.known == "on" then
+		self.wake_pending = false
+		self:disarm("room_off")
+	else
+		self.sleep_pending = false
+		self:wake_if_wanted(now)
+	end
+end
+
+-- The first reading after a reconnect (N10, L4).
+function R:reconnect_reading(state, now)
+	local before = self.known
+	local class = CLASS[state]
+	if before == "on" and class == "off" then
+		-- The box went to sleep during the gap: believed.
+		self:set_power(state)
+		self.known = "off"
+		self:asleep(now, "at reconnect")
+	elseif before == "off" and class == "on" then
+		-- A restart, an update or a power return comes back awake: not believed.
+		self:set_power(state)
+		self.known = "on"
+		self.wake_pending = false
+		if self:disarm("room_off") then
+			self:say("Room left on: the Apple TV was awake when it answered again")
+		else
+			self:say("Room left as it is: the Apple TV was awake when it answered again (not taken for a wake)")
+		end
+	else
+		self:reading(state, now)
+	end
+end
+
+function R:pushed(state, now)
+	local before = CLASS[self.power] or self.known
+	self:set_power(state)
+	local class = CLASS[state]
+	self.known = class
+	if before == class then return end -- G2, P9: no change of class
+	if class == "on" then
+		self:awake(now)
+	else
+		self:asleep(now, "pushed")
+	end
+end
+
+local AUTOMATION_OFF = "Room Automation is Off"
+local ALREADY_ON = "the room is already on the Apple TV"
+
+-- Why a wake right now must not turn the room on, or nil. The first three
+-- attribute the wake to Control4 (snapshot().wake_cause = "control4", EC4
+-- §4.4's WAKE_CAUSE); the quiet windows do not.
+function R:wake_guard(now)
+	local W = room.C4_WAKE_WINDOW_MS
+	self.wake_cause = "control4"
+	if within(self.wake_sent_at, now, W) then
+		return "the Apple TV woke for Control4 (this driver woke it)"
+	end
+	if within(self.sleep_sent_at, now, W) then
+		return "the Apple TV woke for Control4 (just after this driver put it to sleep)"
+	end
+	if within(self.atv_selected_at, now, W) then
+		return "the Apple TV woke for Control4 (the room had just selected it)"
+	end
+	self.wake_cause = "other"
+	if within(self.quiet_at, now, room.ROOM_OFF_QUIET_MS) then
+		return "the Apple TV woke within " .. seconds(room.ROOM_OFF_QUIET_MS) .. " of " .. self.quiet_why
+	end
+	if within(self.connected_at, now, room.CONNECT_QUIET_MS) then
+		return "the Apple TV woke within " .. seconds(room.CONNECT_QUIET_MS) .. " of connecting to it"
+	end
+	return nil
+end
+
+-- Whether a select may go now; nil and the reason when not.
+function R:select_check()
+	local cfg = self.cfg
+	if not cfg.automation then return nil, AUTOMATION_OFF end
+	if not cfg.proxy_id then return nil, "no Apple TV device is set" end
+	if self.selected == nil then return nil, "the room's state is not known" end
+	if self:on_atv() then return nil, ALREADY_ON end
+	if self.selected ~= 0 then
+		if not cfg.switch_from_other then return nil, "the room is on another source" end
+		if self.media_scene then return nil, "a media scene is active in the room" end
+	end
+	if self:box() ~= "on" then return nil, "the Apple TV is not awake" end
+	return true
+end
+
+function R:awake(now)
+	self:fire(room.EVENTS.WOKE)
+	self.wake_pending = false
+	self.want_wake_until = nil
+	if self:disarm("room_off") then
+		self:say("Room left on: the Apple TV woke again before the room was turned off")
+		return
+	end
+	-- The reason said: Automation Off and R3 first, then a guard, then the rest.
+	local guard = self:wake_guard(now)
+	local ok, why = self:select_check()
+	if guard and (ok or (why ~= AUTOMATION_OFF and why ~= ALREADY_ON)) then
+		ok, why = nil, guard
+	end
+	if not ok then
+		self:say("Room left as it is: " .. why)
+		return
+	end
+	self:arm("hold", room.WAKE_HOLD_MS, R.hold_due)
+end
+
+function R:hold_due()
+	local ok, why = self:select_check()
+	if not ok then
+		self:say("Room left as it is: " .. why)
+		return
+	end
+	self:room_command("select", "select_room", "the Apple TV woke")
+end
+
+function R:asleep(now, how)
+	self:fire(room.EVENTS.SLEPT)
+	self.sleep_pending = false
+	if self:disarm("hold") then
+		self:say("Room left off: the Apple TV went back to sleep")
+	end
+	if self:wake_if_wanted(now) then return end
+	local cfg = self.cfg
+	if not cfg.automation then
+		self:say("Room left as it is: " .. AUTOMATION_OFF)
+		return
+	end
+	if not cfg.proxy_id then
+		self:say("Room left as it is: no Apple TV device is set")
+		return
+	end
+	if not self:on_atv() then
+		if self.selected == nil then
+			self:say("Room left as it is: the room's state is not known")
+		elseif not within(self.sleep_sent_at, now, room.C4_WAKE_WINDOW_MS) then
+			self:say("Room left as it is: the room is not on the Apple TV")
+		end
+		return
+	end
+	if cfg.room_off_delay_ms <= 0 then
+		self:room_off_due()
+		return
+	end
+	self:arm("room_off", cfg.room_off_delay_ms, R.room_off_due)
+	self:say("The Apple TV went to sleep (" .. how .. "): the room turns off in "
+		.. seconds(cfg.room_off_delay_ms) .. " unless it wakes")
+end
+
+function R:room_off_due()
+	local cfg = self.cfg
+	if not cfg.automation then return end
+	if self.known ~= "off" then return end
+	if not self:on_atv() then
+		self:say("Room left as it is: it is no longer on the Apple TV")
+		return
+	end
+	self:room_command("off", "room_off", "the Apple TV went to sleep")
+end
+
+-- Sends the wake the room asked for, if it is still wanted. true when sent.
+function R:wake_if_wanted(now)
+	if not self:wake_wanted(now) then
+		self.want_wake_until = nil
+		return false
+	end
+	if not (self.cfg.automation and self.cfg.wake_on_room_select and self:on_atv() and self:box() == "off") then
+		return false
+	end
+	return self:send_box("wake", "the room selected it")
+end
+
+-- Box commands (C1, C2): never repeated while the last one has not shown.
+function R:send_box(kind, why)
+	local now = self:now()
+	local W = room.C4_WAKE_WINDOW_MS
+	if kind == "wake" then
+		if self.wake_pending and within(self.wake_sent_at, now, W) then return false end
+		self.want_wake_until = nil
+		self.wake_sent_at, self.wake_pending = now, true
+		if not self:act("wake_box") then
+			self:say("Could not wake the Apple TV")
+			return false
+		end
+		self:fire(room.EVENTS.WOKE_BOX)
+		self:say("Woke the Apple TV: " .. why)
+	else
+		if self.sleep_pending and within(self.sleep_sent_at, now, W) then return false end
+		self.sleep_sent_at, self.sleep_pending = now, true
+		if not self:act("sleep_box") then
+			self:say("Could not put the Apple TV to sleep")
+			return false
+		end
+		self:fire(room.EVENTS.PUT_TO_SLEEP)
+		self:say("Put the Apple TV to sleep: " .. why)
+	end
+	return true
+end
+
+-- Room commands: verified, capped, never repeated ------------------------------
+
+function R:cap_allows(now)
+	if self.paused_until and now < self.paused_until then
+		self:say("Room automation paused for " .. seconds(self.paused_until - now)
+			.. " more: too many automatic room changes")
+		return false
+	end
+	self.paused_until = nil
+	local kept = {}
+	for _, t in ipairs(self.actions_at) do
+		if now - t < room.CAP_WINDOW_MS then kept[#kept + 1] = t end
+	end
+	self.actions_at = kept
+	if #kept >= room.CAP_ACTIONS then
+		self.paused_until = now + room.CAP_PAUSE_MS
+		self.actions_at = {}
+		self:say(string.format("Room automation paused for %d min: %d automatic room changes in %d min",
+			room.CAP_PAUSE_MS / 60000, #kept, room.CAP_WINDOW_MS / 60000))
+		return false
+	end
+	return true
+end
+
+function R:room_command(kind, action, why)
+	local now = self:now()
+	if not self:cap_allows(now) then return end
+	self.actions_at[#self.actions_at + 1] = now
+	-- Set before sending: the room's variables may follow inside the call.
+	local v = { kind = kind, why = why }
+	self.verify = v
+	if not self:act(action) then
+		self.verify = nil
+		self:say(kind == "select" and "Could not select the Apple TV in the room" or "Could not turn the room off")
+		return
+	end
+	if self.verify == v then
+		self:arm("verify", room.VERIFY_MS, R.verify_due)
+	end
+end
+
+function R:verify_due()
+	local v = self.verify
+	if not v then return end
+	self.verify = nil
+	if v.kind == "select" then
+		self:say("Selected the Apple TV, but the room did not follow within " .. seconds(room.VERIFY_MS))
+	else
+		self:say("Sent Room Off, but the room did not turn off within " .. seconds(room.VERIFY_MS))
+	end
+end
+
+-- The room -------------------------------------------------------------------------
+
+function R:on_room_variable(var, value)
+	local key = VARS[tonumber(var) or (type(var) == "string" and var:upper()) or var]
+	if not key then return false end
+	if self.stopped then return true end
+	if key ~= "selected" then
+		if key == "room_power" then
+			self.room_power = parse_id(value)
+		else
+			self[key] = parse_flag(value)
+		end
+		return true
+	end
+	local id = parse_id(value)
+	if id == nil then
+		self.log.warn("room: variable 1000 value refused (not a device id)")
+		return true
+	end
+	local old = self.selected
+	self.selected = id
+	if old == nil or old == id then return true end -- a baseline, or no change
+	self:room_changed(old, id, self:now())
+	return true
+end
+
+function R:room_changed(old, new, now)
+	local proxy = self.cfg.proxy_id
+	local was_atv, is_atv = proxy ~= nil and old == proxy, proxy ~= nil and new == proxy
+	if self:disarm("hold") then
+		self:say("Room left as it is: the room changed before it was turned on")
+	end
+	local v = self.verify
+	local ours = false
+	if v and ((v.kind == "select" and is_atv) or (v.kind == "off" and new == 0)) then
+		ours = true
+		self.verify = nil
+		self:disarm("verify")
+		if v.kind == "select" then
+			self:fire(room.EVENTS.ROOM_ON)
+			self:say("Turned the room on: " .. v.why)
+		else
+			self:fire(room.EVENTS.ROOM_OFF)
+			self:say("Turned the room off: " .. v.why)
+		end
+	end
+	if (new == 0 or was_atv) and not ours then
+		-- C4: a person's Room Off wins (a Room Off, or leaving the Apple TV, made
+		-- by someone else). Not this driver's own Room Off after a sleep: a wake
+		-- right after it is a person asking for the room back (hardware
+		-- 2026-12-04: a wake 5 s after our Room Off was wrongly held back).
+		self.quiet_at, self.quiet_why = now, new == 0 and "a Room Off" or "the room leaving it"
+	end
+	if is_atv and not was_atv then
+		if not ours then self:selected_atv(now) end
+	elseif was_atv and not is_atv then
+		self:left_atv(new, ours)
+	end
+end
+
+-- The room selected the Apple TV (C2, Q13).
+function R:selected_atv(now)
+	self.atv_selected_at = now
+	-- (A pending room off cannot be here: it exists only while the room is on
+	-- the Apple TV, and leaving the Apple TV drops it.)
+	if self:disarm("box_sleep") then
+		self:say("Apple TV left awake: the room selected it again")
+	end
+	local cfg = self.cfg
+	if not (cfg.automation and cfg.wake_on_room_select) then return end
+	local box = self:box()
+	if box == "off" then
+		self:send_box("wake", "the room selected it")
+	elseif box == "on" then
+		if self.sleep_pending and within(self.sleep_sent_at, now, room.C4_WAKE_WINDOW_MS) then
+			self.want_wake_until = now + room.C4_WAKE_WINDOW_MS
+		end
+	else
+		self.want_wake_until = now + room.C4_WAKE_WINDOW_MS
+		self:say("Will wake the Apple TV when it answers: the room selected it")
+	end
+end
+
+-- The room left the Apple TV: a Room Off (new = 0) or another source.
+function R:left_atv(new, ours)
+	self.want_wake_until = nil
+	if self:disarm("room_off") then
+		self:say("Nothing to turn off: the room left the Apple TV")
+	end
+	local cfg = self.cfg
+	if new ~= 0 or ours or not (cfg.automation and cfg.sleep_at_room_off) then return end -- Q10b
+	if self:box() == "off" then return end
+	self:arm("box_sleep", room.SLEEP_GUARD_MS, R.box_sleep_due)
+end
+
+function R:box_sleep_due()
+	local cfg = self.cfg
+	if not (cfg.automation and cfg.sleep_at_room_off) then return end
+	if self:on_atv() then
+		self:say("Apple TV left awake: the room uses it again")
+		return
+	end
+	local box = self:box()
+	if box == "off" then return end
+	if box == nil then
+		self:say("Could not put the Apple TV to sleep: "
+			.. (self.connected and "its state is not known yet" or "not connected"))
+		return
+	end
+	self:send_box("sleep", "the room was turned off")
+end
+
+-- Lifecycle --------------------------------------------------------------------------
+
+function R:stop()
+	if self.stopped then return end
+	self:drop_pending("the driver stopped")
+	self:disarm("verify")
+	self.verify = nil
+	self.stopped = true
+end
+
+function R:snapshot()
+	local now = self:now()
+	local pending = {}
+	for slot in pairs(self.slots) do pending[slot] = true end
+	return {
+		power = self.power,
+		known = self.known,
+		connected = self.connected,
+		selected = self.selected,
+		on_atv = self:on_atv(),
+		room_power = self.room_power,
+		roomoff_linked = self.roomoff_linked,
+		selections_linked = self.selections_linked,
+		media_scene = self.media_scene,
+		automation = self.cfg.automation,
+		switch_from_other = self.cfg.switch_from_other,
+		room_off_delay_s = self.cfg.room_off_delay_ms / 1000,
+		sleep_at_room_off = self.cfg.sleep_at_room_off,
+		wake_on_room_select = self.cfg.wake_on_room_select,
+		proxy_id = self.cfg.proxy_id,
+		room_id = self.cfg.room_id,
+		pending = pending,
+		wake_wanted = self:wake_wanted(now),
+		wake_cause = self.wake_cause, -- the last pushed wake's: "control4", "other", or nil before one
+		paused_ms = (self.paused_until and self.paused_until > now) and (self.paused_until - now) or 0,
+		unknown_pushes = self.unknown_pushes,
+		stopped = self.stopped == true,
+	}
+end
+
+return room

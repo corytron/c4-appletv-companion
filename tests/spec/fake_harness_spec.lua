@@ -1217,4 +1217,345 @@ describe("fake C4 harness", function()
 			assert.has_error(function() c4:FileSetDir("NOWHERE") end)
 		end)
 	end)
+
+	-- The additions of the v1 contract (docs/v1-design.md section 3.6).
+	describe("native crypto from tests/helpers/c4_crypto.lua", function()
+		local saved
+
+		-- A fresh copy of the fake that loads `crypto` as helpers.c4_crypto (a
+		-- table, or a loader function for package.preload), so each shape the
+		-- helper may take is seen once; the copy's install_c4 runs fn.
+		local function with_crypto(crypto, fn)
+			-- Keep the first snapshot when one test calls this twice, so
+			-- after_each restores the real modules, not the first call's copy.
+			saved = saved or {
+				fake = package.loaded["helpers.fake_c4"],
+				crypto = package.loaded["helpers.c4_crypto"],
+				preload = package.preload["helpers.c4_crypto"],
+			}
+			package.loaded["helpers.fake_c4"] = nil
+			package.loaded["helpers.c4_crypto"] = nil
+			if type(crypto) == "function" then
+				package.preload["helpers.c4_crypto"] = crypto
+			else
+				package.loaded["helpers.c4_crypto"] = crypto
+			end
+			local copy = require("helpers.fake_c4")
+			fn(copy, copy.install_c4(nil, { crypto = true }))
+		end
+
+		after_each(function()
+			if saved then
+				package.loaded["helpers.fake_c4"] = saved.fake
+				package.loaded["helpers.c4_crypto"] = saved.crypto
+				package.preload["helpers.c4_crypto"] = saved.preload
+				saved = nil
+			end
+		end)
+
+		it("are there only on request: install_c4, load_driver or install_crypto", function()
+			local plain = fake.install_c4()
+			assert.is_nil(plain.HMAC, "a runtime without crypto, as common/devloop.lua's specs need")
+			assert.is_function(fake.install_c4(nil, { crypto = true }).HMAC)
+			local _, loaded = fake.load_driver(DRIVER, {}, { crypto = true })
+			assert.is_function(loaded.Hash)
+			assert.is_nil(select(2, fake.load_driver(DRIVER, {})).Encrypt)
+			local c4 = fake.install_c4()
+			assert.equal(c4, fake.install_crypto(c4))
+			for _, name in ipairs({ "Hash", "HMAC", "Encrypt", "Decrypt", "GetSupportedDigests", "GetSupportedCiphers" }) do
+				assert.is_function(c4[name], name)
+			end
+		end)
+
+		it("hashes with the helper when it loads, else raises with the reason; either way the call is recorded", function()
+			local c4 = fake.install_c4(nil, { crypto = true })
+			local available, why = fake.crypto_available()
+			if available then
+				-- FIPS 180-2 SHA-512("abc"), the first and last eight bytes.
+				local hex = c4:Hash("SHA512", "abc", { return_encoding = "HEX" })
+				assert.equal("ddaf35a193617aba", hex:sub(1, 16):lower())
+				assert.equal("2a9ac94fa54ca49f", hex:sub(-16):lower())
+				assert.equal("SHA512", c4.calls_to("Hash")[1][1])
+			else
+				-- No helper, or one without lua-openssl: the call raises (with the
+				-- fake's reason or the helper's own), and is recorded all the same.
+				assert.truthy(why)
+				local ok, err = pcall(c4.Hash, c4, "SHA512", "abc", { return_encoding = "HEX" })
+				assert.is_false(ok)
+				assert.truthy(err)
+				assert.equal(1, #c4.calls_to("Hash"))
+			end
+		end)
+
+		it("takes a helper with install(c4), and records every call before it runs", function()
+			with_crypto({
+				install = function(c4)
+					function c4:HMAC(digest, key, data) return digest .. ":" .. key .. ":" .. data end
+					function c4:GetSupportedDigests() return { SHA512 = { Size = 64 } } end
+				end,
+			}, function(copy, c4)
+				assert.is_true(copy.crypto_available())
+				assert.equal("SHA512:k:d", c4:HMAC("SHA512", "k", "d", { return_encoding = "NONE" }))
+				assert.same({ { "SHA512", "k", "d", { return_encoding = "NONE" } } }, c4.calls_to("HMAC"))
+				assert.same({ SHA512 = { Size = 64 } }, c4:GetSupportedDigests())
+				local ok, err = pcall(c4.Encrypt, c4, "ChaCha20", "k", "iv", "data")
+				assert.is_false(ok)
+				assert.truthy(tostring(err):find("does not provide it", 1, true))
+			end)
+		end)
+
+		it("takes a helper that is the methods themselves", function()
+			local helper = {}
+			function helper:Encrypt(cipher, _, _, data) return cipher .. "(" .. data .. ")" end
+			function helper:GetSupportedCiphers() return { ChaCha20 = {} } end
+			with_crypto(helper, function(_, c4)
+				assert.equal("ChaCha20(x)", c4:Encrypt("ChaCha20", "key", "iv", "x"))
+				assert.same({ ChaCha20 = {} }, c4:GetSupportedCiphers())
+				assert.equal(1, #c4.calls_to("Encrypt"))
+			end)
+		end)
+
+		it("tells a helper that is not there from one that fails to load", function()
+			with_crypto(function() error("module 'helpers.c4_crypto' not found: (simulated)") end, function(copy, c4)
+				local available, why = copy.crypto_available()
+				assert.is_false(available)
+				assert.equal("tests/helpers/c4_crypto.lua is not there", why)
+				assert.has_error(function() c4:Hash("SHA512", "abc", { return_encoding = "HEX" }) end,
+					"C4:Hash: tests/helpers/c4_crypto.lua is not there")
+			end)
+			with_crypto(function() error("module 'openssl' not found: (simulated)", 0) end, function(copy, c4)
+				local available, why = copy.crypto_available()
+				assert.is_false(available)
+				assert.truthy(why:find("did not load: module 'openssl' not found", 1, true))
+				assert.has_error(function() c4:GetSupportedCiphers() end)
+			end)
+		end)
+	end)
+
+	describe("persistence", function()
+		it("keeps a copy of a table in and out, nested tables included", function()
+			local c4 = fake.install_c4()
+			local creds = { ltpk = "TEST-KEY-NOT-REAL", peer = { id = "00000000-0000-4000-8000-0000000000A1" }, n = 2 }
+			c4:PersistSetValue("pairing", creds, true)
+			creds.peer.id = "changed after the write"
+			local read = c4:PersistGetValue("pairing", true)
+			assert.equal("00000000-0000-4000-8000-0000000000A1", read.peer.id)
+			read.peer.id = "changed after the read"
+			assert.equal("00000000-0000-4000-8000-0000000000A1", c4:PersistGetValue("pairing", true).peer.id)
+			assert.same({ pairing = true }, c4.persist_encrypted)
+			c4:PersistSetValue("pairing", "plain now")
+			assert.same({}, c4.persist_encrypted)
+			assert.equal("plain now", c4:PersistGetValue("pairing"))
+		end)
+
+		it("refuses what the SDK says it cannot store, and keeps what was there", function()
+			local c4 = fake.install_c4()
+			c4:PersistSetValue("kept", 1)
+			assert.has_error(function() c4:PersistSetValue("kept", function() end) end)
+			assert.has_error(function() c4:PersistSetValue("kept", { inner = { coroutine.create(function() end) } }) end)
+			assert.has_error(function() c4:PersistSetValue("kept", nil) end)
+			assert.has_error(function() c4:PersistSetValue(7, "x") end)
+			assert.equal(1, c4:PersistGetValue("kept"))
+			for _, value in ipairs({ 0, "", false, true, {} }) do
+				c4:PersistSetValue("each", value)
+				assert.same(value, c4:PersistGetValue("each"))
+			end
+		end)
+
+		it("deletes one value or all of them, the encryption marks with them", function()
+			local c4 = fake.install_c4()
+			c4:PersistSetValue("a", "1", true)
+			c4:PersistSetValue("b", "2", true)
+			c4:PersistSetValue("c", "3")
+			c4:PersistDeleteValue("a")
+			assert.same({ b = "2", c = "3" }, c4.persist)
+			assert.same({ b = true }, c4.persist_encrypted)
+			c4:PersistDeleteAll()
+			assert.same({}, c4.persist)
+			assert.same({}, c4.persist_encrypted)
+			assert.is_nil(c4:PersistGetValue("b"))
+			assert.equal(1, #c4.calls_to("PersistDeleteAll"))
+		end)
+	end)
+
+	describe("room variables and listeners", function()
+		local ROOM = 7
+
+		-- A module-level runtime whose OnWatchedVariableChanged calls land in `heard`.
+		local function watcher()
+			local c4, env = fake.install_c4()
+			local heard = {}
+			env.OnWatchedVariableChanged = function(id, var, value) heard[#heard + 1] = { id, var, value } end
+			return c4, heard, env
+		end
+
+		it("answers the first call at once with a room that is off, then every change as a string", function()
+			local c4, heard = watcher()
+			c4:UnregisterVariableListener(ROOM, 1000)
+			c4:RegisterVariableListener(ROOM, 1000)
+			c4:RegisterVariableListener(ROOM, 1010)
+			c4:RegisterVariableListener(ROOM, 1026)
+			c4:RegisterVariableListener(ROOM, 1008)
+			assert.same({ { ROOM, 1000, "0" }, { ROOM, 1010, "0" }, { ROOM, 1026, "0" }, { ROOM, 1008, "" } }, heard)
+			fake.set_variable(ROOM, 1000, 9002)
+			assert.same({ ROOM, 1000, "9002" }, heard[5])
+			assert.equal("9002", fake.variable_value(ROOM, 1000))
+			assert.equal("9002", fake.project.rooms[ROOM].variables[1000])
+			assert.equal(1000, fake.room_variable_ids.CURRENT_SELECTED_DEVICE)
+		end)
+
+		it("stops after UnregisterVariableListener or UnregisterAllVariableListeners", function()
+			local c4, heard = watcher()
+			c4:RegisterVariableListener(ROOM, 1000)
+			c4:RegisterVariableListener(ROOM, 1010)
+			c4:UnregisterVariableListener(ROOM, 1000)
+			fake.set_variable(ROOM, 1000, "9002")
+			fake.set_variable(ROOM, 1010, "1")
+			assert.same({ { ROOM, 1000, "0" }, { ROOM, 1010, "0" }, { ROOM, 1010, "1" } }, heard)
+			c4:UnregisterAllVariableListeners()
+			fake.set_variable(ROOM, 1010, "0")
+			assert.equal(3, #heard)
+			assert.same({}, c4.listeners)
+		end)
+
+		it("refuses a room variable that does not exist, and an unknown device or room", function()
+			local c4 = watcher()
+			assert.has_error(function() c4:RegisterVariableListener(ROOM, 999) end)
+			assert.has_error(function() c4:RegisterVariableListener(ROOM, 1039) end)
+			assert.has_error(function() c4:RegisterVariableListener(9100, 1000) end)
+			assert.has_error(function() fake.set_variable(ROOM, 5000, "1") end)
+			assert.has_error(function() fake.set_variable(9100, 1000, "1") end)
+			fake.add_room(9100, "Room B")
+			c4:RegisterVariableListener(9100, 1027)
+			assert.equal("0", fake.variable_value(9100, 1027))
+		end)
+
+		it("tells a loaded driver with its own globals, and only the drivers watching", function()
+			local env = fake.load_driver(DRIVER, {})
+			local heard = {}
+			env.OnWatchedVariableChanged = function(id, var, value)
+				heard[#heard + 1] = { id, var, value, rawget(_G, "C4") == env.C4 }
+			end
+			fake.as(env, function() C4:RegisterVariableListener(ROOM, 1000) end)
+			fake.set_variable(ROOM, "1000", "9002")
+			fake.set_variable(ROOM, 1002, "9002")
+			assert.same({ { ROOM, 1000, "0", true }, { ROOM, 1000, "9002", true } }, heard)
+		end)
+	end)
+
+	describe("SendToDevice results and the room's part", function()
+		local ROOM = 7
+
+		it("returns what a spec set per command, a value or a function's result", function()
+			local c4 = fake.install_c4()
+			c4.send_results.GET_STATE = "<state>on</state>"
+			c4.send_results.ECHO = function(id, command, params) return id .. command .. params.x end
+			assert.equal("<state>on</state>", c4:SendToDevice(9002, "GET_STATE", {}))
+			assert.equal("9002ECHOy", c4:SendToDevice(9002, "ECHO", { x = "y" }))
+			assert.is_nil(c4:SendToDevice(9002, "OTHER", {}))
+			assert.equal(3, #c4.sent)
+		end)
+
+		it("answers SELECT_VIDEO_DEVICE and the Watch and Listen lists for a room, as the controller did", function()
+			local c4 = fake.install_c4()
+			fake.project.rooms[ROOM].watch = { { id = 9002, type = "HDMI" }, { id = 9003, type = "HDMI" } }
+			assert.equal("<device>9002</device>", c4:SendToDevice(ROOM, "SELECT_VIDEO_DEVICE", { deviceid = 9002 }))
+			assert.equal("<sources><source><id>9002</id><type>HDMI</type></source>"
+				.. "<source><id>9003</id><type>HDMI</type></source></sources>", c4:SendToDevice(ROOM, "GET_WATCH_DEVICES", {}))
+			assert.equal("<sources></sources>", c4:SendToDevice(ROOM, "GET_LISTEN_DEVICES", {}))
+			assert.is_nil(c4:SendToDevice(ROOM, "ROOM_OFF", {}))
+			c4.send_results.GET_WATCH_DEVICES = "<sources></sources>"
+			assert.equal("<sources></sources>", c4:SendToDevice(ROOM, "GET_WATCH_DEVICES", {}))
+		end)
+
+		it("plays the room at pump: select, a second select changing nothing, then Room Off, in the measured order",
+			function()
+				local c4, env = fake.install_c4()
+				local heard = {}
+				env.OnWatchedVariableChanged = function(_, var, value) heard[#heard + 1] = var .. "=" .. value end
+				for _, var in ipairs({ 1000, 1002, 1010 }) do c4:RegisterVariableListener(ROOM, var) end
+				heard = {}
+				c4:SendToDevice(ROOM, "SELECT_VIDEO_DEVICE", { deviceid = "9002" })
+				assert.same({}, heard, "nothing changes before the pump")
+				assert.equal(1, fake.pump())
+				assert.same({ "1000=9002", "1002=9002", "1010=1" }, heard)
+				c4:SendToDevice(ROOM, "SELECT_VIDEO_DEVICE", { deviceid = 9002 })
+				fake.pump()
+				assert.equal(3, #heard)
+				c4:SendToDevice(ROOM, "ROOM_OFF", {})
+				fake.pump()
+				assert.same({ "1000=9002", "1002=9002", "1010=1", "1010=0", "1002=0", "1000=0" }, heard)
+			end)
+
+		it("leaves the room alone while rooms_follow_commands is false", function()
+			local c4 = fake.install_c4()
+			fake.rooms_follow_commands = false
+			c4:SendToDevice(ROOM, "SELECT_VIDEO_DEVICE", { deviceid = 9002 })
+			assert.equal(0, fake.pump())
+			assert.equal("0", fake.variable_value(ROOM, 1000))
+			fake.reset_project()
+			assert.is_true(fake.rooms_follow_commands)
+		end)
+
+		it("takes a driver and a room answering each other for ever for a loop, and raises", function()
+			local c4, env = fake.install_c4()
+			env.OnWatchedVariableChanged = function(_, _, value)
+				-- A driver that undoes every change of the room: a loop.
+				if value == "0" then
+					c4:SendToDevice(ROOM, "SELECT_VIDEO_DEVICE", { deviceid = 9002 })
+				else
+					c4:SendToDevice(ROOM, "ROOM_OFF", {})
+				end
+			end
+			c4:RegisterVariableListener(ROOM, 1010)
+			assert.has_error(function() fake.pump() end)
+		end)
+	end)
+
+	describe("events", function()
+		local EVENTS_XML = [[
+<devicedata>
+	<config>
+		<events>
+			<event>
+				<id>1</id>
+				<name>Apple TV Woke</name>
+				<description>When NAME's Apple TV wakes</description>
+			</event>
+			<event><id>2</id><name>Apple TV Slept</name></event>
+		</events>
+	</config>
+</devicedata>]]
+
+		it("records FireEvent by name and FireEventByID by id in one list, unchecked without <events>", function()
+			local c4 = fake.install_c4()
+			assert.is_nil(c4.declared_events)
+			c4:FireEvent("Anything At All")
+			c4:FireEventByID(42)
+			assert.same({ "Anything At All", 42 }, c4.events_fired)
+			assert.same({ { "Anything At All" } }, c4.calls_to("FireEvent"))
+		end)
+
+		it("reads <events> and refuses an event the driver does not declare", function()
+			assert.is_nil(fake.declared_events("<devicedata><config></config></devicedata>"))
+			local declared = fake.declared_events(EVENTS_XML)
+			assert.same({ ["Apple TV Woke"] = 1, ["Apple TV Slept"] = 2 }, declared.names)
+			assert.same({ "Apple TV Woke", "Apple TV Slept" }, declared.ids)
+			local c4 = fake.install_c4()
+			c4.declared_events = declared
+			c4:FireEvent("Apple TV Slept")
+			c4:FireEventByID(1)
+			assert.has_error(function() c4:FireEvent("Apple TV Wakes") end)
+			assert.has_error(function() c4:FireEventByID(3) end)
+			assert.same({ "Apple TV Slept", 1 }, c4.events_fired)
+		end)
+
+		it("gives a loaded driver the events of its own driver.xml", function()
+			local _, c4 = fake.load_driver(DRIVER, {})
+			local file = assert(io.open("src/" .. DRIVER .. "/driver.xml"))
+			local xml = file:read("*a")
+			file:close()
+			assert.same(fake.declared_events(xml), c4.declared_events)
+		end)
+	end)
 end)
