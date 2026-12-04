@@ -53,7 +53,7 @@ Sources and the verified/inferred marks are in the research notes (`docs/researc
 - **Q17** The box is the active home hub and the only Apple TV for now; more will come (so: several instances, and other boxes as sleep proxies later).
 - **Q18** Folded into Q3 and discovery by identity: no DHCP reservation needed.
 - **Q19** No overnight test: too disruptive in a lived-in house. Connection-in-sleep is judged from T6/T8.
-- **Q20** Open until T6/T8 show whether the box drops the connection when it sleeps.
+- **Q20** Answered by the 2026-12-04 hardware session: the connection survives sleep (more than 80 s), so a wake arrives as an ordinary push. Deep sleep is not yet observed.
 
 ## 5. 2026-12-05 at the TV (one step at a time, owner's room free)
 
