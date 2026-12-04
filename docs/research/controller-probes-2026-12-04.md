@@ -42,8 +42,15 @@ Run on the house controller through the dev loop's signed development commands (
   `C4:RegisterVariableListener(room, v)` succeeds for each, and `OnWatchedVariableChanged` fires once at once with the current value, as documented.
 - **K4.** `C4:SendToDevice(room, "GET_WATCH_DEVICES", {})` **returns** an XML string, `<sources><source><id>PROXY</id><type>HDMI</type></source>…</sources>`. That is the room's Watch list with proxy ids, and the stock driver's proxy (9002) is in it. `GET_LISTEN_DEVICES` returns the Listen list the same way. **So a driver can find every room in which the Apple TV is a video source**, which `edge-cases-control4.md` R4 had marked as not possible with documented calls. Treat it as Snap One library practice, not documented API, verified on 3.4.3. `C4:GetProjectItems()` answers too, about 1.1 MB, so it is too big to parse routinely.
 
-## Still to run
+## Room commands from Lua (K2, K3) and the stock Menu tap (K6a), with the owner, room free
 
-- K2/K3: `SELECT_VIDEO_DEVICE` and `ROOM_OFF` from Lua. They change the room, so they run only when the owner says the room is free.
+Run at about 15:01 from the dev device, with the room off. The pyatv logger on the VM held a Companion connection to the Apple TV, which was found **awake**, so it was put to sleep first (Companion Sleep; Asleep push 0.2 s later).
+
+- **K2:** `C4:SendToDevice(room, "SELECT_VIDEO_DEVICE", { deviceid = 9002 })` **selects the Apple TV**. The call returns `<device>9002</device>`. Within about 40 ms the room's watched variables follow: 1008 (the video path: the stock driver's HDMI output, the receiver, the display), then 1000 and 1002 = 9002, then 1010 POWER_STATE = 1. The owner saw the room come on normally.
+- **K6a:** the stock driver's `Send Menu Tap on ON` **wakes a sleeping box**: the Awake push arrived about 6 s after the select.
+- **K3:** `C4:SendToDevice(room, "ROOM_OFF", {})` **turns the room off**: 1010 = 0, then 1008 empty, then 1002 and 1000 = 0, all within about 30 ms. The owner saw everything turn off. At Room Off the stock driver's Menu activity reached the box (a burst of `SupportedActions` events), and **the box stayed awake**: nothing sleeps it today.
+- The room ended off and the box awake, as found.
+
+## Still to run
 - K1 timing: the listeners stay registered on the dev device and log every change of the watched variables while the room is used normally.
 - K5–K11 as `edge-cases-control4.md` §7 lists them.
