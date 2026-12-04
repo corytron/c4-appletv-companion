@@ -1,0 +1,8 @@
+build/
+*.c4z
+luacov.*.out
+.DS_Store
+__pycache__/
+.venv/
+# Private notes, captures and pairing credentials: never tracked.
+local/
