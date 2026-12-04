@@ -64,10 +64,12 @@ device swap in every project, so the companion runs beside it instead (the
   light check every 15 seconds that the connection is alive, and nothing at
   all while it is asleep.
 - **The room follows the box.** When the Apple TV wakes and its room is
-  off, the room comes up with the Apple TV as its video source; a room on
-  another source is never switched away unless the dealer allows it. When
-  the Apple TV falls asleep while it is still the room's source, the room
-  turns off after a delay (5 seconds by default, a dealer setting).
+  off, the room comes up with the Apple TV as its video source, right after
+  the button: at the first sign of the wake, about 4 seconds before the
+  Apple TV reports it. A room on another source is never switched away
+  unless the dealer allows it. When the Apple TV falls asleep while it is
+  still the room's source, the room turns off after a delay (2 seconds by
+  default, a dealer setting).
 - **The box follows the room.** Control4's Room Off puts the Apple TV to
   sleep 5 seconds later, and selecting the Apple TV in the room wakes it,
   so the stock driver's Menu taps are no longer needed. Switching the room

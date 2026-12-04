@@ -167,6 +167,19 @@ describe("Apple TV Companion driver", function()
 			local block = xml:match("<!%-%- DEV%-ONLY BEGIN.-<!%-%- DEV%-ONLY END %-%->")
 			assert.truthy(block and block:find("<name>Dev Server</name>", 1, true))
 		end)
+
+		it("defaults Room Off Delay (s) to the room's own default, 2 s (Q9; owner 2026-12-04, #19)", function()
+			local delay
+			for body in bare:gmatch("<property>(.-)</property>") do
+				if field(body, "name") == "Room Off Delay (s)" then delay = body end
+			end
+			assert.truthy(delay)
+			assert.equal("2", field(delay, "default"))
+			local room = require("atv.room") -- .busted puts src/appletv_companion on the path
+			assert.equal(room.ROOM_OFF_DELAY_DEFAULT_S, tonumber(field(delay, "default")))
+			assert.equal("0", field(delay, "minimum"))
+			assert.equal(tostring(room.ROOM_OFF_DELAY_MAX_S), field(delay, "maximum"))
+		end)
 	end)
 
 	describe("startup", function()

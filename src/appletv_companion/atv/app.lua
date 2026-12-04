@@ -42,6 +42,13 @@
 --      "reconnect" (N10); later pushes as "push"; a liveness answer that shows
 --      another class than the last one (a missed push) as "reconnect", so the
 --      room believes a sleep and not a wake (N10); the end as "lost".
+--      An event of app.EARLY_WAKE_EVENTS (SupportedActions, TopShelfItems)
+--      while the connection's last reading shows the box asleep goes to the
+--      room as on_power("awake", "early"): at a remote wake the box pushes
+--      them about 4 s before its Awake (#19; the house, tvOS 27.2.1). The
+--      room decides what it means (atv/room.lua: not within 2 s of the
+--      sleep, whose own burst follows its Asleep within ~15 ms); the
+--      session's power state is not changed by it.
 --   4. Any end or failure schedules the next attempt after
 --      min(300, max(15, random(0, 2^n - 1))) seconds, n the failed attempts in
 --      a row: Home Assistant's back-off (HA-CODE _connect_loop), never faster
@@ -108,6 +115,9 @@ app.BACKOFF_MIN_S = 15          -- never faster (the owner's brief; HA's lower l
 app.BACKOFF_MAX_S = 300         -- HA's upper limit
 app.BACKOFF_EXP_MAX = 10        -- 2^10 - 1 > 300 already
 app.FLAP_MS = 30000             -- G7: a connection shorter than this counts as a failure
+-- Events the box pushes ahead of its Awake (#19; hardware T6: SupportedActions
+-- and TopShelfItems at a remote wake).
+app.EARLY_WAKE_EVENTS = { SupportedActions = true, TopShelfItems = true }
 app.REJECTS_MAX = 3             -- B4, B6
 app.PIN_WAIT_MS = 300000        -- a pairing waits this long for the PIN
 app.DISCOVERY_MS = 3000         -- the mDNS answer window (research 1.4)
@@ -1000,8 +1010,20 @@ function A:start_session(link, t)
 	s:on_power(function(name, _, how) self:power(link, name, how) end)
 	s:on_ready(function(info) self:ready(link, info) end)
 	s:on_end(function(reason, detail) self:ended(link, reason, detail) end)
-	s:on_event(function(name) self.log.debug("Apple TV event %s", tostring(name)) end)
+	s:on_event(function(name) self:box_event(link, name) end)
 	s:start()
+end
+
+-- Any other event the box pushes: logged; an early sign of a wake goes to the
+-- room only while this connection's last reading shows the box asleep (#19).
+function A:box_event(link, name)
+	self.log.debug("Apple TV event %s", tostring(name))
+	if self.link ~= link or not (link.ready and link.reading) or link.class ~= "off" then
+		return
+	end
+	if app.EARLY_WAKE_EVENTS[name] then
+		self.room:on_power("awake", "early")
+	end
 end
 
 -- Readings that come before the connect sequence is done (the box pushes its

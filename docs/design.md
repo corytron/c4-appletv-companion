@@ -27,8 +27,8 @@ Sources and the verified/inferred marks are in the research notes (`docs/researc
 3. **Finding the box: by mDNS identity, no IP configured** (owner, 2026-12-04). The driver is tied to the box's mDNS identity (`rpMRtID` in the `_companion-link._tcp` TXT record, confirmed by pair-verify), not to an address. Before each connect it sends a legacy mDNS query to the multicast group 224.0.0.251:5353 from an ephemeral port (a dynamic UDP binding: `C4:CreateNetworkConnection` + `NetPortOptions` + `NetConnect`/`SendToNetwork`, which works on OS 3.x and 4.x; the same pattern Snap One's SSDP helper uses), takes the A and SRV records of the answer that matches the identity, and connects there. Address and port are only a cache of the last answer. Port-0 answers come from a sleep proxy and are ignored. A MAC or OUI scan is not used: the driver has no documented way to read the controller's ARP table, and the Apple TV's TXT records carry no stable MAC (`rpMac`, `rpBA` rotate or are unused). An address property stays only as a dealer fallback for networks that block multicast (VLANs, subnets); the house does not need it. To prove on the controller: that the multicast-addressed binding receives the unicast answers (research/companion-protocol.md §6, probe 1).
 4. **Room logic.** Watches each listed room's variable 1000 (selected device; 0 = off). Acting on a room uses `SELECT_VIDEO_DEVICE` and `ROOM_OFF`, which are in Snap One's samples and helper library but not the API reference: tested in a scratch room before the house (K2, K3). Proposed rules (owner decides Q8–Q20):
    - Nothing acts unless the dealer lists the room; default off.
-   - Only a pushed Asleep→Awake on a connection that already has its first reading can turn a room on, and only a room that is off (switching away from another source is a separate setting, default No).
-   - Awake→Asleep turns a room off only while the Apple TV is still its source, after 5 s (owner, 2026-12-04).
+   - Only a pushed Asleep→Awake, or its early sign (#19: `SupportedActions` about 4 s before it), on a connection that already has its first reading can turn a room on, and only a room that is off (switching away from another source is a separate setting, default No).
+   - Awake→Asleep turns a room off only while the Apple TV is still its source, after 2 s (owner, 2026-12-04, #19; 5 s before).
    - A wake Control4 caused (stock Menu tap, our own wake) or one right after a Room Off switches nothing; a person's Room Off wins; commands never repeat; the first reading after start, update or reconnect never turns a room on.
    - Optional: sleep the box at Room Off when no room uses it (otherwise, with Sleep After = Never, the next wake is never seen); wake it when a room selects it, so the stock driver's Menu taps can be turned off (Q13), removing the loop and the playback interruptions they cause.
    - Nothing contacts a box last seen asleep on a timer (reconnects are reported to wake boxes); one liveness request a minute while awake.
@@ -42,7 +42,7 @@ Sources and the verified/inferred marks are in the research notes (`docs/researc
 - **Q6** "Control TVs and Receivers" (CEC) off, yet the Siri Remote and the iPhone remote app both change the AVR's volume: network volume reaches the AVR, probably through CEC volume (Volume Control Auto/HDMI). T1 reads the exact mode; a Companion volume test is added.
 - **Q7** Sleep After: allowed (not Never); the room turns off when the box falls asleep.
 - **Q8** A wake turns the room on only when the room is off; never switches away from another source.
-- **Q9** Sleep → room off only while the Apple TV is still the source, after 5 s (dealer setting 0–300 s; owner changed it from 10 s the same day).
+- **Q9** Sleep → room off only while the Apple TV is still the source, after 2 s (dealer setting 0–300 s; owner, 2026-12-04: 10 s, then 5 s, then 2 s, #19).
 - **Q10** Control4 Room Off → our driver puts the box to sleep 5 s later (owner, 2026-12-04), if no room uses it by then. **Q10b** Switching the room to another source does not sleep the box.
 - **Q11** Screensaver counts as on.
 - **Q12** Audio goes to the AVR only. **B is in scope:** while the Apple TV is the room's source, Control4's volume goes through the Apple TV (Companion HID volume), if tomorrow's test shows it reaches the AVR.
@@ -54,6 +54,7 @@ Sources and the verified/inferred marks are in the research notes (`docs/researc
 - **Q18** Folded into Q3 and discovery by identity: no DHCP reservation needed.
 - **Q19** No overnight test: too disruptive in a lived-in house. Connection-in-sleep is judged from T6/T8.
 - **Q20** Answered by the 2026-12-04 hardware session: the connection survives sleep (more than 80 s), so a wake arrives as an ordinary push. Deep sleep is not yet observed.
+- **#19** (2026-12-04) The room comes on too late after a Siri Remote wake: the room turns on at the wake's early sign (`SupportedActions` while asleep, at least 2 s into the sleep), at once, under the same guards; the variables and `Apple TV Woke` wait for the real push; no Awake within 10 s turns the room off again unless a person changed it ([v1-design.md §3.5](v1-design.md#early-wake-19-owner-2026-12-04)).
 
 ## 5. 2026-12-05 at the TV (one step at a time, owner's room free)
 

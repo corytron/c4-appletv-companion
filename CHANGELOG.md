@@ -28,7 +28,7 @@ listed; what a prerelease brought is in the release that follows it.
   programming (#2).
 - With Room Automation on, for the one room you pick: waking the Apple TV
   with its remote turns the room on to the Apple TV if the room is off;
-  putting it to sleep turns the room off 5 s later if the Apple TV is still
+  putting it to sleep turns the room off 2 s later if the Apple TV is still
   the room's source; turning the room off in Control4 puts the Apple TV to
   sleep 5 s later; selecting the Apple TV in the room wakes it. A person's
   Room Off always wins, and the driver never acts on the first reading after
@@ -37,3 +37,14 @@ listed; what a prerelease brought is in the release that follows it.
   TV, Settings, AirPlay and HomeKit, Allow Access set to Everyone on the Same
   Network; on Control4's Apple TV driver, Send Menu Tap on ON and Send Menu
   Tap/Hold on OFF set to False (#2).
+
+### Changed
+- Since 1.0-beta.1, waking the Apple TV turns the room on right after the
+  button press: the driver acts on the Apple TV's first sign of a wake,
+  about 4 s before the Apple TV reports it, instead of about 1 s after the
+  report. Apple TV Woke still fires when the wake is reported. If no wake
+  follows within 10 s, the room is turned off again, unless someone changed
+  the room in the meantime (#19).
+- Since 1.0-beta.1, Room Off Delay (s) defaults to 2 s instead of 5 s: the
+  room turns off 2 s after the Apple TV goes to sleep. Check the setting on
+  a device installed with 1.0-beta.1 (#19).

@@ -57,8 +57,8 @@ code { font-family: Consolas, "Courier New", monospace; font-size: 13px; backgro
 <h3>What it does</h3>
 <ul>
 <li><b>Knows the Apple TV's real power state</b>: asleep or awake, with the screensaver counted as awake, pushed by the Apple TV as it changes, not polled. While the Apple TV is awake the driver checks every 15 seconds that the connection is alive; while it sleeps the driver sends it nothing.</li>
-<li><b>Turns the room on when the Apple TV wakes</b>, with the Apple TV as its video source, if the room is off. A room watching something else is left alone, unless you allow the switch (section 4).</li>
-<li><b>Turns the room off when the Apple TV goes to sleep</b>, 5 seconds later by default, if the Apple TV is still the room's source.</li>
+<li><b>Turns the room on when the Apple TV wakes</b>, with the Apple TV as its video source, if the room is off: right after the button, at the first sign of the wake, without waiting the 4 seconds the Apple TV takes to report it. A room watching something else is left alone, unless you allow the switch (section 4).</li>
+<li><b>Turns the room off when the Apple TV goes to sleep</b>, 2 seconds later by default, if the Apple TV is still the room's source.</li>
 <li><b>Puts the Apple TV to sleep when the room is turned off</b> in Control4, 5 seconds later, unless the room selects the Apple TV again by then.</li>
 <li><b>Wakes the Apple TV when the room selects it</b>, in place of the Menu press that Control4's Apple TV driver sends for that, which interrupts what is playing (section 2).</li>
 <li><b>Gives programming</b> events, variables and conditionals for all of it, whether the automation is on or off (section 8).</li>
@@ -107,7 +107,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <li><b>Apple TV Source</b>: pick Control4's Apple TV device in the list, which holds the Watch sources of that room. It is the source this driver selects when the Apple TV wakes, and the one it watches the room for.</li>
 <li><b>On Control4's Apple TV device, set Send Menu Tap on ON and Send Menu Tap/Hold on OFF to <code>False</code></b> (section 2).</li>
 <li><b>Set Room Automation to <code>On</code>.</b> Until then the driver only watches: <b>Power</b>, the events and the variables work, and nothing is turned on or off.</li>
-<li><b>Try it</b>, if you like: put the Apple TV to sleep with its remote, and the room turns off about 5 seconds later. Wake it, and the room comes on with the Apple TV about 6 seconds after the button: the Apple TV reports a wake about 5 seconds after the press, and the driver waits 1 second for the wake to hold. Turn the room off from a Navigator, and the Apple TV goes to sleep 5 seconds later.</li>
+<li><b>Try it</b>, if you like: put the Apple TV to sleep with its remote, and the room turns off about 2 seconds later. Wait a few seconds, wake it, and the room comes on with the Apple TV right after the button: the Apple TV announces the wake at once, and reports it about 4 seconds later. Turn the room off from a Navigator, and the Apple TV goes to sleep 5 seconds later.</li>
 </ol>
 <p>On the Apple TV the pairing appears as <b>Control4 Companion</b> in Settings &#9656; Remotes and Devices. The pairing keys stay on the controller, encrypted (section 10).</p>
 
@@ -123,8 +123,9 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <p>Everything in this section needs <b>Room Automation</b> <code>On</code> and an <b>Apple TV Source</b> chosen. With Room Automation <code>Off</code> the driver sends nothing to the room or the Apple TV; <b>Power</b>, the events and the variables still report (section 8). The driver acts on its own room only, the one chosen in <b>Room</b>. Every decision, carried out or not, is one line in <b>Last Action</b> with its reason (section 9).</p>
 <table>
 <tr><th>When</th><th>What the driver does</th><th>Unless</th></tr>
-<tr><td><b>The Apple TV wakes</b> (its remote, an iPhone, anything)</td><td>Fires <b>Apple TV Woke</b>. If the room is off, it selects the Apple TV source in the room 1 second later (the wake must hold that long), checks within 5 seconds that the room followed, and then fires <b>Turned Room On</b>. Control4 turns the TV and the receiver on as it does for any selection.</td><td>The room is on another source: it is left alone (with <b>Switch From Another Source</b> <code>Yes</code> it is switched to the Apple TV, except while a media scene is active). The room is already on the Apple TV. The wake was Control4's, or came soon after a Room Off or a connection (the guards below). The room changes during that second.</td></tr>
-<tr><td><b>The Apple TV goes to sleep</b> (its remote, its Sleep After timer, anything)</td><td>Fires <b>Apple TV Slept</b>. If the room is on the Apple TV, it turns the room off after <b>Room Off Delay (s)</b> (5 by default), checks within 5 seconds that it did, and then fires <b>Turned Room Off</b>.</td><td>The Apple TV wakes during the delay: the room stays on. The room is off or on another source: it is left alone. The room leaves the Apple TV during the delay.</td></tr>
+<tr><td><b>The Apple TV starts to wake</b> (its remote, an iPhone, anything): it announces the wake about 4 seconds before it reports it</td><td>If the room is off, it selects the Apple TV source in the room at once, checks within 5 seconds that the room followed, and then fires <b>Turned Room On</b>. Control4 turns the TV and the receiver on as it does for any selection. <b>Apple TV Woke</b>, <b>Power</b> and the variables wait for the wake itself, which then selects nothing again. If no wake follows within 10 seconds, the room is turned off again and <b>Last Action</b> says why.</td><td>The same as for a wake (next row). Less than 2 seconds after the Apple TV went to sleep: it announces the same at a sleep. Someone changes the room before the wake comes: nothing is turned back off. One early start per sleep: after one that no wake followed, the driver waits for the wake itself until the Apple TV has slept again.</td></tr>
+<tr><td><b>The Apple TV wakes</b>: it reports the wake</td><td>Fires <b>Apple TV Woke</b>. If the room is off and was not turned on already when the wake was announced, it selects the Apple TV source in the room at once, checks within 5 seconds that the room followed, and then fires <b>Turned Room On</b>.</td><td>The room is on another source: it is left alone (with <b>Switch From Another Source</b> <code>Yes</code> it is switched to the Apple TV, except while a media scene is active). The room is already on the Apple TV. The wake was Control4's, or came soon after a Room Off or a connection (the guards below).</td></tr>
+<tr><td><b>The Apple TV goes to sleep</b> (its remote, its Sleep After timer, anything)</td><td>Fires <b>Apple TV Slept</b>. If the room is on the Apple TV, it turns the room off after <b>Room Off Delay (s)</b> (2 by default), checks within 5 seconds that it did, and then fires <b>Turned Room Off</b>.</td><td>The Apple TV wakes during the delay: the room stays on. The room is off or on another source: it is left alone. The room leaves the Apple TV during the delay.</td></tr>
 <tr><td><b>The room is turned off</b> while on the Apple TV (Room Off from a Navigator, a remote, a keypad or programming; not this driver's own)</td><td>With <b>Sleep At Room Off</b> <code>On</code>: 5 seconds later, if the Apple TV is awake, puts it to sleep and fires <b>Put Apple TV To Sleep</b>.</td><td>The room selects the Apple TV again within those 5 seconds. A switch of the room to another source is not a Room Off: the Apple TV is left awake.</td></tr>
 <tr><td><b>The room selects the Apple TV</b> (anyone but this driver)</td><td>With <b>Wake On Room Select</b> <code>On</code>: if the Apple TV is asleep, wakes it and fires <b>Woke Apple TV</b>. A wake caused this way never makes the driver select the room again. If the driver is not connected just then, it connects at once and wakes the Apple TV if it finds it asleep within 20 seconds.</td><td>The Apple TV is already awake.</td></tr>
 </table>
@@ -136,7 +137,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <li><b>Control4's own wakes switch nothing.</b> A wake within 20 seconds of the room selecting the Apple TV, or of this driver waking the Apple TV or putting it to sleep, is taken as Control4's, and does not turn the room on.</li>
 <li><b>No command twice.</b> A select or a Room Off is sent only when the room is not already that way, and checked within 5 seconds; a miss is said in <b>Last Action</b> and not repeated. A Wake or a Sleep is not sent again while the previous one has not shown in the Apple TV's state (up to 20 seconds).</li>
 <li><b>At most 4 automatic room changes in 10 minutes.</b> One more pauses the room automation for 30 minutes, and <b>Last Action</b> says so. It means something fights the driver: programming that does the same (below), or the stock driver's Menu taps still on.</li>
-<li><b>A lost connection</b> shows <b>Power</b> <code>Unknown</code> and drops a room-on still waiting for its second; a room-off already decided after a sleep still runs.</li>
+<li><b>A lost connection</b> shows <b>Power</b> <code>Unknown</code> and ends the 10-second wait for a wake the Apple TV announced, leaving the room as it is; a room-off already decided after a sleep still runs.</li>
 <li><b>Linked rooms</b> are acted on all the same: when the driver selects the Apple TV or turns its room off, Control4 applies the room links as it does for any selection or Room Off.</li>
 <li><b>Room Automation set to <code>Off</code>, or a change of Room or Apple TV Source,</b> drops whatever was pending, and <b>Last Action</b> says what was dropped.</li>
 </ul>
@@ -144,9 +145,11 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <h3>Timings</h3>
 <table>
 <tr><th>What</th><th>How long</th><th>Set by</th></tr>
-<tr><td>From a sleep to the room off</td><td>5 seconds (0 to 300)</td><td><b>Room Off Delay (s)</b></td></tr>
+<tr><td>From a sleep to the room off</td><td>2 seconds (0 to 300)</td><td><b>Room Off Delay (s)</b></td></tr>
 <tr><td>From a Room Off to the Apple TV asleep</td><td>5 seconds</td><td>fixed</td></tr>
-<tr><td>A wake must hold before the room is turned on</td><td>1 second</td><td>fixed</td></tr>
+<tr><td>From a wake, or its announcement, to the room on</td><td>at once</td><td>fixed</td></tr>
+<tr><td>A wake announced this soon after a sleep is not taken for one</td><td>2 seconds</td><td>fixed</td></tr>
+<tr><td>An announced wake that does not come: the room is turned off again</td><td>after 10 seconds</td><td>fixed</td></tr>
 <tr><td>A wake after a person's Room Off, or after a connection, turns nothing on</td><td>20 seconds</td><td>fixed</td></tr>
 <tr><td>A wake after the room selected the Apple TV, or after this driver's Wake or Sleep, is Control4's</td><td>20 seconds</td><td>fixed</td></tr>
 <tr><td>A room command is checked</td><td>within 5 seconds</td><td>fixed</td></tr>
@@ -155,7 +158,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <tr><td>Reconnecting after a drop</td><td>15 seconds at first, then a random wait that grows to at most 5 minutes</td><td>fixed</td></tr>
 <tr><td>Waiting for the PIN</td><td>5 minutes</td><td>fixed</td></tr>
 </table>
-<p>The Apple TV itself reports a sleep within a fraction of a second, and a wake about 5 seconds after the button press or the driver's Wake.</p>
+<p>The Apple TV itself reports a sleep within a fraction of a second, and a wake about 5 seconds after the button press or the driver's Wake. It announces a wake about 4 seconds before it reports it (with the button press, or about a second after the driver's Wake): that is when the driver turns the room on.</p>
 
 <h3>The automation or programming, not both</h3>
 <p>Programming that does the same as Room Automation (a line that selects the Apple TV on a wake, turns the room off on a sleep, or puts the Apple TV to sleep at Room Off) sends each command twice, and the room may switch back and forth. Use Room Automation, or set it to <code>Off</code> and write your own programming on this driver's events (section 8), but not both.</p>
@@ -186,7 +189,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <tr><td><b>Apple TV Source</b></td><td><code>None</code></td><td>Control4's Apple TV device, from the Watch sources of the chosen room: the source this driver selects and watches for. With <code>None</code> the room is never touched. A source that is no longer in the room's Watch list shows as <code>&hellip; (not a Watch source of this room)</code>.</td></tr>
 <tr><td><b>Room Automation</b></td><td><code>Off</code></td><td><code>On</code>: the Apple TV waking turns the room on, its sleep turns the room off, and the settings below act (section 4). <code>Off</code>: nothing is sent; the events and variables work either way.</td></tr>
 <tr><td><b>Switch From Another Source</b></td><td><code>No</code></td><td><code>Yes</code>: a wake also switches a room that is watching another source to the Apple TV (not while a media scene is active). <code>No</code>: a room on another source is never switched.</td></tr>
-<tr><td><b>Room Off Delay (s)</b></td><td><code>5</code></td><td>0 to 300 seconds between the Apple TV going to sleep and the room turning off; a wake in between cancels it. 0 turns the room off at once.</td></tr>
+<tr><td><b>Room Off Delay (s)</b></td><td><code>2</code></td><td>0 to 300 seconds between the Apple TV going to sleep and the room turning off; a wake in between cancels it. 0 turns the room off at once.</td></tr>
 <tr><td><b>Sleep At Room Off</b></td><td><code>On</code></td><td><code>On</code>: when the room is turned off while on the Apple TV, the Apple TV is put to sleep 5 seconds later, unless the room selects it again by then.</td></tr>
 <tr><td><b>Wake On Room Select</b></td><td><code>On</code></td><td><code>On</code>: the driver wakes the Apple TV when the room selects it. Set the Control4 Apple TV driver's <b>Send Menu Tap on ON</b> and <b>Send Menu Tap/Hold on OFF</b> to <code>False</code> (section 2).</td></tr>
 <tr><td><b>Debug Mode</b></td><td><code>Off</code></td><td><code>On</code>: the driver writes its debug lines to the device's Lua output, for troubleshooting; <code>Off</code>: only warnings and errors. The pairing keys are never written there.</td></tr>
@@ -207,10 +210,10 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <h3>Events</h3>
 <table>
 <tr><th>Event</th><th>Fires when</th></tr>
-<tr><td><b>Apple TV Woke</b></td><td>The Apple TV reports a wake: asleep before, awake (or screensaver, or idle) now. Not at the first reading after a start or a pairing, and not when an Apple TV found awake at a reconnect was asleep before.</td></tr>
+<tr><td><b>Apple TV Woke</b></td><td>The Apple TV reports a wake: asleep before, awake (or screensaver, or idle) now. Not at the first reading after a start or a pairing, and not when an Apple TV found awake at a reconnect was asleep before. It fires when the wake is reported, about 4 seconds after the Apple TV announced it, so it can come after <b>Turned Room On</b>.</td></tr>
 <tr><td><b>Apple TV Slept</b></td><td>The Apple TV reports it went to sleep, also when found asleep at a reconnect after being awake.</td></tr>
-<tr><td><b>Turned Room On</b></td><td>This driver selected the Apple TV in the room after a wake, and the room followed.</td></tr>
-<tr><td><b>Turned Room Off</b></td><td>This driver turned the room off after the Apple TV slept, and the room followed.</td></tr>
+<tr><td><b>Turned Room On</b></td><td>This driver selected the Apple TV in the room after a wake, or when the Apple TV announced one, and the room followed.</td></tr>
+<tr><td><b>Turned Room Off</b></td><td>This driver turned the room off after the Apple TV slept, or after a wake it announced did not come, and the room followed.</td></tr>
 <tr><td><b>Put Apple TV To Sleep</b></td><td>This driver put the Apple TV to sleep (after a Room Off).</td></tr>
 <tr><td><b>Woke Apple TV</b></td><td>This driver woke the Apple TV (the room selected it).</td></tr>
 <tr><td><b>Connection Lost</b></td><td>A working connection to the Apple TV ended. The driver connects again by itself (section 5).</td></tr>
@@ -279,20 +282,21 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <p>Each line starts with the date and time. The most common:</p>
 <table>
 <tr><th>Last Action</th><th>Meaning</th></tr>
-<tr><td><code>Turned the room on: the Apple TV woke</code></td><td>The room is on the Apple TV, confirmed.</td></tr>
-<tr><td><code>The Apple TV went to sleep (pushed): the room turns off in 5 s unless it wakes</code></td><td>A room off is pending (<code>(at reconnect)</code> when the sleep was found at a reconnect).</td></tr>
+<tr><td><code>Turned the room on: the Apple TV woke</code>, <code>Turned the room on: the Apple TV is waking (an early sign, before it reports the wake)</code></td><td>The room is on the Apple TV, confirmed.</td></tr>
+<tr><td><code>Turned the room off: the Apple TV did not wake within 10 s of its early sign</code></td><td>The Apple TV announced a wake that did not come: the room the driver turned on for it is off again, confirmed.</td></tr>
+<tr><td><code>Room left on: the Apple TV is waking (an early sign); it turns off in 10 s if no wake follows</code></td><td>The Apple TV announced a wake during <b>Room Off Delay</b>: the room stays on.</td></tr>
+<tr><td><code>The Apple TV went to sleep (pushed): the room turns off in 2 s unless it wakes</code></td><td>A room off is pending (<code>(at reconnect)</code> when the sleep was found at a reconnect).</td></tr>
 <tr><td><code>Turned the room off: the Apple TV went to sleep</code></td><td>The room is off, confirmed.</td></tr>
 <tr><td><code>Room left on: the Apple TV woke again before the room was turned off</code></td><td>A wake cancelled the pending room off.</td></tr>
 <tr><td><code>Put the Apple TV to sleep: the room was turned off</code>, <code>Woke the Apple TV: the room selected it</code></td><td>The driver followed the room (section 4).</td></tr>
 <tr><td><code>Apple TV left awake: the room selected it again</code>, <code>Apple TV left awake: the room uses it again</code></td><td>The room selected the Apple TV again before the sleep was sent.</td></tr>
 <tr><td><code>Will wake the Apple TV when it answers: the room selected it</code></td><td>The room selected the Apple TV while the driver was not connected; it wakes it at the next reading if that comes within 20 seconds.</td></tr>
-<tr><td><code>Room left as it is: </code> and a reason</td><td>A wake or a sleep that did not change the room, and why: <code>Room Automation is Off</code>, <code>no Apple TV device is set</code>, <code>the room is on another source</code>, <code>a media scene is active in the room</code>, <code>the room is already on the Apple TV</code>, <code>the room is not on the Apple TV</code>, <code>the room's state is not known</code>, <code>the Apple TV woke for Control4 (&hellip;)</code>, <code>the Apple TV woke within 20 s of a Room Off</code>, <code>&hellip; of the room leaving it</code>, <code>&hellip; of connecting to it</code>, <code>the room changed before it was turned on</code> (section 4, "The guards").</td></tr>
-<tr><td><code>Room left off: the Apple TV went back to sleep</code>, <code>Room left off: the connection to the Apple TV dropped before the room was turned on</code></td><td>A wake did not hold for its second.</td></tr>
+<tr><td><code>Room left as it is: </code> and a reason</td><td>A wake or a sleep that did not change the room, and why: <code>Room Automation is Off</code>, <code>no Apple TV device is set</code>, <code>the room is on another source</code>, <code>a media scene is active in the room</code>, <code>the room is already on the Apple TV</code>, <code>the room is not on the Apple TV</code>, <code>the room's state is not known</code>, <code>the Apple TV woke for Control4 (&hellip;)</code>, <code>the Apple TV woke within 20 s of a Room Off</code>, <code>&hellip; of the room leaving it</code>, <code>&hellip; of connecting to it</code>, <code>this wake's early sign was acted on already</code>, <code>the connection to the Apple TV dropped before its wake was confirmed</code> (section 4, "The guards").</td></tr>
 <tr><td><code>Room left as it is: the Apple TV was awake when it answered again (not taken for a wake)</code></td><td>After a reconnect, an Apple TV that was asleep is awake: not taken as a wake (section 4).</td></tr>
 <tr><td><code>Selected the Apple TV, but the room did not follow within 5 s</code>, <code>Sent Room Off, but the room did not turn off within 5 s</code></td><td>The room did not do what the driver asked. It is not repeated. Check the room's sources and its connections in Composer.</td></tr>
 <tr><td><code>Could not select the Apple TV in the room</code>, <code>Could not turn the room off</code>, <code>Could not wake the Apple TV</code>, <code>Could not put the Apple TV to sleep: not connected</code></td><td>The command could not be sent at all; the reason is in the Lua output with <b>Debug Mode</b> <code>On</code>.</td></tr>
 <tr><td><code>Room automation paused for 30 min: 4 automatic room changes in 10 min</code></td><td>Something fights the driver: programming that does the same, or the stock driver's Menu taps still on (section 4).</td></tr>
-<tr><td><code>Dropped the room off: Room Automation is Off</code>, <code>&hellip;: the room changed</code>, <code>&hellip;: the driver stopped</code></td><td>Something pending was cancelled, and why.</td></tr>
+<tr><td><code>Dropped the room off: Room Automation is Off</code>, <code>Dropped the check that the Apple TV woke: &hellip;</code>, <code>&hellip;: the room changed</code>, <code>&hellip;: the driver stopped</code></td><td>Something pending was cancelled, and why.</td></tr>
 <tr><td><code>Connection to the Apple TV lost: &hellip;</code></td><td>A working connection ended (the event <b>Connection Lost</b>); the driver reconnects.</td></tr>
 <tr><td><code>Paired with &hellip;</code>, <code>Pairing failed: &hellip;</code>, <code>Forgot the pairing; on the Apple TV, also remove Control4 Companion in Settings, Remotes and Devices</code></td><td>The pairing actions (sections 3 and 7).</td></tr>
 </table>
@@ -336,8 +340,8 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 </ul>
 
 <h3 id="notyet">Seen on real hardware, and not yet</h3>
-<p>Seen on a controller with OS 3.4.3 and an Apple TV 4K (3rd generation) with tvOS 27.2.1: finding two Apple TVs on the network; pairing with the PIN; reconnecting by itself within a few seconds after the driver restarted; the sleep, wake and screensaver reports; the room turning off 5 seconds after a sleep; the room coming on with the Apple TV about a second after the wake was reported; a Room Off putting the Apple TV to sleep.</p>
-<p>Not yet seen, and may change in later betas: OS 4.x controllers; other Apple TV models and tvOS versions; the Apple TV's deep sleep and its Sleep After timer; the <b>Address</b> fallback on a network that drops multicast; a pairing removed on the Apple TV, and a restart or a tvOS update of the Apple TV.</p>
+<p>Seen on a controller with OS 3.4.3 and an Apple TV 4K (3rd generation) with tvOS 27.2.1: finding two Apple TVs on the network; pairing with the PIN; reconnecting by itself within a few seconds after the driver restarted; the sleep, wake and screensaver reports; the announcement of a wake about 4 seconds before its report; the room turning off after its delay (then 5 seconds) after a sleep; the room coming on with the Apple TV about a second after the wake was reported (before the driver acted on the announcement); a Room Off putting the Apple TV to sleep.</p>
+<p>Not yet seen, and may change in later betas: the room coming on when the wake is announced, and turning off again when no wake follows; OS 4.x controllers; other Apple TV models and tvOS versions; the Apple TV's deep sleep and its Sleep After timer; the <b>Address</b> fallback on a network that drops multicast; a pairing removed on the Apple TV, and a restart or a tvOS update of the Apple TV.</p>
 
 <!-- CHANGELOG -->
 
