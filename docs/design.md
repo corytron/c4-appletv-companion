@@ -28,7 +28,7 @@ Sources and the verified/inferred marks are in the research notes (`docs/researc
 4. **Room logic.** Watches each listed room's variable 1000 (selected device; 0 = off). Acting on a room uses `SELECT_VIDEO_DEVICE` and `ROOM_OFF`, which are in Snap One's samples and helper library but not the API reference: tested in a scratch room before the house (K2, K3). Proposed rules (owner decides Q8–Q20):
    - Nothing acts unless the dealer lists the room; default off.
    - Only a pushed Asleep→Awake on a connection that already has its first reading can turn a room on, and only a room that is off (switching away from another source is a separate setting, default No).
-   - Awake→Asleep turns a room off only while the Apple TV is still its source, after 10 s.
+   - Awake→Asleep turns a room off only while the Apple TV is still its source, after 5 s (owner, 2026-12-04).
    - A wake Control4 caused (stock Menu tap, our own wake) or one right after a Room Off switches nothing; a person's Room Off wins; commands never repeat; the first reading after start, update or reconnect never turns a room on.
    - Optional: sleep the box at Room Off when no room uses it (otherwise, with Sleep After = Never, the next wake is never seen); wake it when a room selects it, so the stock driver's Menu taps can be turned off (Q13), removing the loop and the playback interruptions they cause.
    - Nothing contacts a box last seen asleep on a timer (reconnects are reported to wake boxes); one liveness request a minute while awake.
@@ -42,7 +42,7 @@ Sources and the verified/inferred marks are in the research notes (`docs/researc
 - **Q6** "Control TVs and Receivers" (CEC) off, yet the Siri Remote and the iPhone remote app both change the AVR's volume: network volume reaches the AVR, probably through CEC volume (Volume Control Auto/HDMI). T1 reads the exact mode; a Companion volume test is added.
 - **Q7** Sleep After: allowed (not Never); the room turns off when the box falls asleep.
 - **Q8** A wake turns the room on only when the room is off; never switches away from another source.
-- **Q9** Sleep → room off only while the Apple TV is still the source, after 10 s (dealer setting 0–300 s).
+- **Q9** Sleep → room off only while the Apple TV is still the source, after 5 s (dealer setting 0–300 s; owner changed it from 10 s the same day).
 - **Q10** Control4 Room Off → our driver puts the box to sleep (after the delay, if no room uses it). **Q10b** Switching the room to another source does not sleep the box.
 - **Q11** Screensaver counts as on.
 - **Q12** Audio goes to the AVR only. **B is in scope:** while the Apple TV is the room's source, Control4's volume goes through the Apple TV (Companion HID volume), if tomorrow's test shows it reaches the AVR.
