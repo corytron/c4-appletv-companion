@@ -74,7 +74,7 @@
 --     is turned on only if the wake is not Control4's (C3: within
 --     C4_WAKE_WINDOW_MS after the room selected the Apple TV; G5: after this
 --     driver's own wake or sleep), not within ROOM_OFF_QUIET_MS after a
---     Room Off (whatever the room was on, this driver's own included) or the
+--     Room Off (whatever the room was on, but not this driver's own) or the
 --     room leaving the Apple TV (C4: a person's Room Off wins), not within
 --     CONNECT_QUIET_MS after a connect (G4), and the room is off (R1), or on
 --     another source with Switch From Another Source = Yes and no media
@@ -739,8 +739,11 @@ function R:room_changed(old, new, now)
 			self:say("Turned the room off: " .. v.why)
 		end
 	end
-	if new == 0 or was_atv then
-		-- C4: a person's Room Off wins (any Room Off, or leaving the Apple TV).
+	if (new == 0 or was_atv) and not ours then
+		-- C4: a person's Room Off wins (a Room Off, or leaving the Apple TV, made
+		-- by someone else). Not this driver's own Room Off after a sleep: a wake
+		-- right after it is a person asking for the room back (hardware
+		-- 2026-12-04: a wake 5 s after our Room Off was wrongly held back).
 		self.quiet_at, self.quiet_why = now, new == 0 and "a Room Off" or "the room leaving it"
 	end
 	if is_atv and not was_atv then
