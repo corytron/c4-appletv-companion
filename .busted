@@ -1,0 +1,11 @@
+-- Ported from corytron/c4-awolvision-driver@99368f3 .busted, with this
+-- project's driver directory on the search path.
+return {
+	_all = {
+		lpath = "src/?.lua;src/appletv_companion/?.lua;tests/?.lua",
+	},
+	default = {
+		ROOT = { "tests/spec" },
+		pattern = "_spec",
+	},
+}

@@ -69,8 +69,10 @@ async def main(cred_file, log_file, cmd_file):
     comp = scanned.get_service(Protocol.Companion)
     config = conf.AppleTV(scanned.address, scanned.name)
     config.add_service(
-        conf.ManualService(comp.identifier, Protocol.Companion, comp.port, comp.properties,
-                           credentials=creds["companion"]))
+        conf.ManualService(
+            comp.identifier, Protocol.Companion, comp.port, comp.properties, credentials=creds["companion"]
+        )
+    )
     log.write(f"CONNECTING port={comp.port} deep_sleep={scanned.deep_sleep}")
     t0 = time.monotonic()
     atv = await pyatv.connect(config, loop, protocol=Protocol.Companion)

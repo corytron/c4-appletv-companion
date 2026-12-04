@@ -1,0 +1,3 @@
+# Every file: the maintainer reviews everything.
+# Ported from corytron/c4-awolvision-driver@99368f3 .github/CODEOWNERS.
+* @corytron
