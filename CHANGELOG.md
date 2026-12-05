@@ -14,6 +14,12 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Fixed
+- Pairing no longer fails about once in 256 tries: the driver now computes
+  the pairing proof the way Apple's own code does when the Apple TV's key
+  begins with a zero byte, and if a pairing still fails in that rare case it
+  asks for one more try instead of reporting a wrong PIN (#24).
+
 ## 1.0 "Juliette", build 48 (2026-12-04)
 
 ### Changed

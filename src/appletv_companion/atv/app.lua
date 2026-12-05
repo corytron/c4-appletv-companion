@@ -1318,6 +1318,11 @@ function A:pair_error(p, reason, info)
 		text = "the Apple TV asks to wait" .. (s and (" " .. math.floor(s) .. " s") or "") .. " before pairing again"
 	elseif reason == "cancelled" then
 		text = p.why or "cancelled"
+	elseif (reason == "wrong_pin" or reason == "proof") and info and info.short_b then
+		-- #24: this pairing drew the rare value the two SRP conventions hash
+		-- differently; the next pairing almost surely draws another.
+		text = "the pairing did not complete (a rare mismatch, not necessarily the PIN): run Pair With"
+			.. " Apple TV once more"
 	end
 	self:pair_failed(p, text or ("pairing failed (" .. tostring(reason) .. ")"))
 end
