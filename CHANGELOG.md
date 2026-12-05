@@ -1,6 +1,6 @@
 # Changelog
 
-Every release of the Apple TV Companion driver for Control4
+Every release of the Apple TV Power Companion driver for Control4
 (`appletv_companion.c4z`), newest first, with what changed since the release
 before it, written for the people who install and use it. A version X.Y is
 the GitHub release tagged `vX.Y` and has its own name, which every build of
@@ -14,6 +14,11 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Changed
+- The driver is now called **Apple TV Power Companion**, with a new icon in
+  Composer: the Siri Remote in pixel art with lightning around it. It is the
+  same driver and file, `appletv_companion.c4z`, and updates in place (#34).
+
 ## 1.0 "Juliette", build 44 (2026-12-04)
 
 ### Changed
@@ -23,7 +28,7 @@ listed; what a prerelease brought is in the release that follows it.
 ## 1.0 "Juliette", build 40 (2026-12-04)
 
 ### Added
-- **Apple TV Companion**, `appletv_companion.c4z`: a driver that runs beside
+- **Apple TV Power Companion**, `appletv_companion.c4z`: a driver that runs beside
   Control4's own Apple TV driver and knows the Apple TV's real power state,
   read from the Apple TV itself over the local network (#1, #2).
 - It finds the Apple TV by itself (mDNS, no address to type; an Address

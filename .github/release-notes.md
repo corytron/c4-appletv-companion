@@ -4,7 +4,7 @@
 
 Released {date}.
 
-Install every `.c4z` file of the release through Driver ▸ "Add or Update Driver or Agent…" in Composer Pro, updating every Apple TV Companion device in place; never delete and re-add one (that loses its pairing with the Apple TV, its settings and every connection and programming line that names it). When the changes below say the driver's capabilities changed, reboot the controller from System Manager afterwards: on OS 3.x, Composer's "Restart Director?" does not load them.
+Install every `.c4z` file of the release through Driver ▸ "Add or Update Driver or Agent…" in Composer Pro, updating every Apple TV Power Companion device in place; never delete and re-add one (that loses its pairing with the Apple TV, its settings and every connection and programming line that names it). When the changes below say the driver's capabilities changed, reboot the controller from System Manager afterwards: on OS 3.x, Composer's "Restart Director?" does not load them.
 
 ### New in build {build}
 
@@ -12,7 +12,7 @@ Install every `.c4z` file of the release through Driver ▸ "Add or Update Drive
 
 ### What you get
 
-- **Apple TV Companion** driver: runs beside Control4's stock Apple TV driver and follows the Apple TV's real power state, read from the box itself over the local network (Apple's Companion protocol), so that waking the Apple TV brings its room's video up, putting it to sleep turns the room off, and turning the room off in Control4 puts the Apple TV to sleep. What it does in detail, its properties, its actions and what it needs set on the Apple TV and on the stock driver are in the owner's manual on its Documentation tab.
+- **Apple TV Power Companion** driver: runs beside Control4's stock Apple TV driver and follows the Apple TV's real power state, read from the box itself over the local network (Apple's Companion protocol), so that waking the Apple TV brings its room's video up, putting it to sleep turns the room off, and turning the room off in Control4 puts the Apple TV to sleep. What it does in detail, its properties, its actions and what it needs set on the Apple TV and on the stock driver are in the owner's manual on its Documentation tab.
 
 The driver's Documentation tab ends with the full list of releases.
 

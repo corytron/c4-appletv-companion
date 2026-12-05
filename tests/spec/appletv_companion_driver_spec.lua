@@ -1,4 +1,4 @@
--- The Apple TV Companion driver (#2, docs/v1-design.md section 4): its
+-- The Apple TV Power Companion driver (#2, docs/v1-design.md section 4): its
 -- driver.xml, how driver.lua routes Director's entry points to atv/app.lua
 -- (whose own behaviour is tests/spec/app_spec.lua's), the build kind (the Hue
 -- project's I-4 to I-6) and the dev loop's hook, which has the Modern Forms
@@ -15,8 +15,8 @@ local fx = require("fixtures.mdns_replies")
 local log = require("common.log")
 
 local DRIVER = "appletv_companion"
-local NAME = "Apple TV Companion"
-local PREFIX = "Apple TV Companion"
+local NAME = "Apple TV Power Companion"
+local PREFIX = "Apple TV Power Companion"
 -- tools/devserver.py on the development VM (placeholder address, the
 -- project's dev-server port), and a second one.
 local DEV_SERVER = "192.0.2.7:8083"
@@ -109,7 +109,7 @@ local function with_print(fn)
 	return printed
 end
 
-describe("Apple TV Companion driver", function()
+describe("Apple TV Power Companion driver", function()
 	before_each(quiet)
 	after_each(function()
 		log.set_debug(false)
@@ -123,11 +123,14 @@ describe("Apple TV Companion driver", function()
 		it("is a combo driver with minimum OS 3.4.1, the first with lua-openssl", function()
 			assert.equal(NAME, field(bare, "name"))
 			assert.equal("corytron (community)", field(bare, "manufacturer"))
-			assert.equal("Apple TV Companion", field(bare, "model"))
+			assert.equal("Apple TV Power Companion", field(bare, "model"))
 			assert.equal("c4-appletv-companion", field(bare, "creator"))
 			assert.equal("ip", field(bare, "controlmethod"))
 			assert.equal("true", field(bare, "combo"))
-			assert.truthy(bare:find('<proxy name="' .. NAME .. '">appletv_companion</proxy>', 1, true))
+			-- The proxy entry keeps the name it was first installed with: the 1.0 rename (#34)
+			-- changed the driver's name, never its proxy, since a proxy changed in an update
+			-- corrupts the projects that hold the driver (Fundamentals 14/_2).
+			assert.truthy(bare:find('<proxy name="Apple TV Companion">appletv_companion</proxy>', 1, true))
 			assert.equal("3.4.1", field(bare, "minimum_os_version"))
 			assert.truthy(xml:find("lua-openssl", 1, true), "the comment says why")
 		end)
@@ -139,9 +142,21 @@ describe("Apple TV Companion driver", function()
 			assert.truthy(xml:find("can never change its proxy", 1, true), "the comment gives the reason")
 		end)
 
-		it("has no connections, capabilities, commands or icons yet (v1 has no proxy)", function()
-			for _, tag in ipairs({ "connections", "capabilities", "commands", "small", "large" }) do
+		it("has no connections, capabilities or commands (it has no proxy)", function()
+			for _, tag in ipairs({ "connections", "capabilities", "commands" }) do
 				assert.is_nil(bare:find("<" .. tag, 1, true), tag)
+			end
+		end)
+
+		it("names its Composer icons, and the package ships them (#34)", function()
+			assert.equal("images/devices_sm/appletv_companion_16.png", bare:match('<small image_source="c4z">(.-)</small>'))
+			assert.equal("images/devices_lg/appletv_companion_32.png", bare:match('<large image_source="c4z">(.-)</large>'))
+			for _, path in ipairs({ "src/appletv_companion/www/images/devices_sm/appletv_companion_16.png",
+				"src/appletv_companion/www/images/devices_lg/appletv_companion_32.png" }) do
+				local f = io.open(path, "rb")
+				assert.truthy(f, path)
+				assert.equal("\137PNG", f:read(4))
+				f:close()
 			end
 		end)
 
