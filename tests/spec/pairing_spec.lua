@@ -324,6 +324,22 @@ describe("atv.pairing", function()
 			assert.same({ code = 2, seq = 4 }, r.info)
 		end)
 
+		it("marks a wrong-PIN answer to a short B, so the driver asks for one more try (#24)", function()
+			local srp = vector_srp()
+			local new = srp.new
+			srp.new = function(pin)
+				local client = new(pin)
+				client.short_b = true
+				return client
+			end
+			local m, r, pin_cbs = start({ srp = srp })
+			m:on_frame(pairing.PS_NEXT, message(S.m2_opack))
+			pin_cbs[1]("1234")
+			m:on_frame(pairing.PS_NEXT, message(S.m4_wrong_pin_opack))
+			assert.equal("wrong_pin", r.reason)
+			assert.same({ code = 2, seq = 4, short_b = true }, r.info)
+		end)
+
 		it("reports BackOff with its seconds (research 8.1)", function()
 			local m, r = start()
 			m:on_frame(pairing.PS_NEXT, message(S.m2_backoff_opack))

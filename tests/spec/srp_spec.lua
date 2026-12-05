@@ -115,16 +115,19 @@ describe("atv.srp", function()
 		assert.equal(2, src.calls)
 	end)
 
-	it("hashes B into M1 exactly as received", function()
+	it("hashes B into M1 at its minimal length, as Apple's HAP code and pyatv do (#24)", function()
 		local L = V.low_B
 		local client = srp.new(V.pin, { random = fixed(unhex(V.a)).random })
 		local a_pub, m1 = client:step(unhex(V.salt), unhex(L.B))
 		assert.equal(L.A, hex(a_pub))
 		assert.equal(L.K, hex(client.K))
-		assert.equal(L.M1_as_received, hex(m1))
-		assert.is_true(client:verify(unhex(L.M2_as_received)))
+		assert.is_true(client.short_b)
+		-- B sent with its leading zero byte: hashed without it, pyatv's M1.
+		assert.equal(L.M1_minimal, hex(m1))
+		assert.is_true(client:verify(unhex(L.M2_minimal)))
+		assert.is_false(client:verify(unhex(L.M2_as_received)))
 
-		-- The same B received at its minimal length gives pyatv's M1.
+		-- The same B received at its minimal length gives the same M1.
 		local minimal = unhex(L.B):sub(2)
 		assert.equal(383, #minimal)
 		client = srp.new(V.pin, { random = fixed(unhex(V.a)).random })

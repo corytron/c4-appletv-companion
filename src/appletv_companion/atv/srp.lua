@@ -20,7 +20,12 @@
 --     drawn again until A and S both have a non-zero top byte, so that their
 --     minimal and padded forms are the same 384 bytes;
 --   * A is sent as those 384 bytes;
---   * B is hashed into M1 exactly as received.
+--   * B is hashed into u padded to 384 bytes and into M1 at its minimal
+--     length (leading zero bytes dropped), whether the box sent it with them
+--     or not: Apple's own HAP code pads in u and strips in M1, and pyatv
+--     computes exactly that (docs/research/srp-padding.md, #24). A B with a
+--     zero top byte (about 1 pairing in 256) is marked client.short_b, so a
+--     failed pairing can say "try once more" rather than "wrong PIN".
 -- B = 0 mod N is refused, as srptools refuses it.
 --
 -- The modular exponentiations run in lua-openssl's bn (openssl.bn: number,
@@ -43,7 +48,8 @@
 --       while work remains, true when client.A and client.M1 are ready, and
 --       nil, err on failure.
 --   client:verify(M2) -> bool, the server's proof checked in constant time.
---   client.A, client.M1, client.K (the 64-byte session key) once done.
+--   client.A, client.M1, client.K (the 64-byte session key) once done;
+--   client.short_b after begin(): B has a zero top byte (#24).
 
 local crypto = require("atv.crypto")
 
@@ -189,6 +195,7 @@ function Client:begin(salt, server_public)
 		return self:_fail(err)
 	end
 	self._salt, self._b, self._b_mod, self._x = salt, server_public, b_mod, bn.text(x)
+	self.short_b = #minimal(server_public) < LEN
 	self._pin = nil
 	self._draws = 0
 	self._stage = "v"
@@ -248,7 +255,7 @@ function Client:slice()
 	local key, m1, m2
 	key, err = crypto.sha512(s)
 	if key then
-		m1, err = crypto.sha512(g.hn_xor_hg .. g.h_user .. self._salt .. self._a_pub .. self._b .. key)
+		m1, err = crypto.sha512(g.hn_xor_hg .. g.h_user .. self._salt .. self._a_pub .. minimal(self._b) .. key)
 	end
 	if m1 then
 		m2, err = crypto.sha512(self._a_pub .. m1 .. key)

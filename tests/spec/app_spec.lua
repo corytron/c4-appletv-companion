@@ -276,6 +276,18 @@ describe("atv.app", function()
 			return client
 		end
 
+		it("asks for one more try, not a new PIN, when the failed pairing drew a short B (#24)", function()
+			local h = harness()
+			to_pin(h, fx.box_a)
+			local p = h.a.pairing
+			assert.truthy(p, "a pairing in progress")
+			h.a:pair_error(p, "wrong_pin", { code = 2, seq = 4, short_b = true })
+			local last = h.props["Last Action"]
+			assert.truthy(last:find("a rare mismatch, not necessarily the PIN", 1, true), last)
+			assert.is_nil(last:find("wrong PIN", 1, true), last)
+			assert.is_nil(h.record().credentials)
+		end)
+
 		it("reports a wrong PIN, keeps nothing and closes (B11: one click, one attempt)", function()
 			local h = harness()
 			local client = to_pin(h, fx.box_a)

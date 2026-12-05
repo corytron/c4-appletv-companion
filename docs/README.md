@@ -105,6 +105,9 @@ The protocol and the platform:
   wake and sleep, volume through the Apple TV reaching the receiver, the
   refused screensaver command, a reconnect while asleep that did not wake
   the box; and what was not done.
+- [`research/srp-padding.md`](research/srp-padding.md)
+  (research): how Apple's SRP pads or strips a value with a leading zero byte,
+  from interoperating implementations; the basis of #24's fix.
 - [`research/controller-probes-2026-12-04.md`](research/controller-probes-2026-12-04.md)
   (record): the crypto and room probes on the house controller (OS 3.4.3,
   LuaJIT): which primitives are native, which stay in our Lua, the room

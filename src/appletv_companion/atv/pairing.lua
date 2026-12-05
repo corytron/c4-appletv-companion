@@ -339,15 +339,21 @@ end
 
 function Setup:_m4(message)
 	local tlv, reason, info = self:_pairing_data(message, 4)
+	-- A B with a zero top byte (about 1 pairing in 256, #24) is the one case
+	-- where an Apple TV might hash it differently: say so, so the driver can
+	-- ask for one more try rather than blaming the PIN.
+	local short_b = self.srp_client and self.srp_client.short_b or nil
 	if not tlv then
 		if reason == "authentication" then
 			reason = "wrong_pin"
 		end
+		info = info or {}
+		info.short_b = short_b
 		return self:_fail(reason, info)
 	end
 	local box_proof = tlv[T_PROOF]
 	if not box_proof or not self.srp_client:verify(box_proof) then
-		return self:_fail("proof")
+		return self:_fail("proof", { short_b = short_b })
 	end
 	local crypto = self.crypto
 	local k = self.srp_client.K
