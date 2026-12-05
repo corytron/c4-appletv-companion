@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.0 "Juliette", build 52 (2026-12-05)
+
 ### Fixed
 - Pairing no longer fails about once in 256 tries: the driver now computes
   the pairing proof the way Apple's own code does when the Apple TV's key
