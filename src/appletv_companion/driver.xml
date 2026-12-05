@@ -10,8 +10,8 @@
 	     beside it (docs/design.md). -->
 	<creator>c4-appletv-companion</creator>
 	<manufacturer>corytron (community)</manufacturer>
-	<name>Apple TV Companion</name>
-	<model>Apple TV Companion</model>
+	<name>Apple TV Power Companion</name>
+	<model>Apple TV Power Companion</model>
 	<created>12/04/2026 12:00 PM</created>
 	<modified>12/04/2026 12:00 PM</modified>
 	<!-- tools/build.sh stamps the git commit count here in the staged copy. -->
@@ -31,6 +31,14 @@
 	     (#13) goes into a separate driver (docs/v1-design.md section 4). No
 	     icons, connections or capabilities. -->
 	<combo>true</combo>
+	<!-- Composer's device icons (#34): the Siri Remote in pixel art with one
+	     lightning bolt, drawn by tools/icons/make_remote_icon.py. Element names:
+	     XML 15_common_xml/_26-small.md, _27-large.md; image_source="c4z", the
+	     path below the package's www folder: Fundamentals
+	     19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md. The proxy entry
+	     is left as first released (an update must not change a proxy). -->
+	<small image_source="c4z">images/devices_sm/appletv_companion_16.png</small>
+	<large image_source="c4z">images/devices_lg/appletv_companion_32.png</large>
 	<!-- 3.4.1: the driver needs lua-openssl (require "openssl": Ed25519, the
 	     pairing AEAD and SRP's modexp), which Control4 added in OS 3.4.1
 	     [verified: API 13.5_openssl/_0-Header.md]; tested on 3.4.3
@@ -232,6 +240,7 @@
 		</conditional>
 	</conditionals>
 	<proxies>
+		<!-- The proxy keeps its first name: an update must not change a proxy (#34). -->
 		<proxy name="Apple TV Companion">appletv_companion</proxy>
 	</proxies>
 </devicedata>

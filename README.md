@@ -1,4 +1,6 @@
-# Control4 Apple TV companion driver
+# Apple TV Power Companion driver for Control4
+
+<img src="docs/images/icon_512.png" alt="The driver's icon: a Siri Remote in pixel art with a lightning bolt" width="128" align="right">
 
 [![CI](https://github.com/corytron/c4-appletv-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/corytron/c4-appletv-companion/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/corytron/c4-appletv-companion/badge)](https://scorecard.dev/viewer/?uri=github.com/corytron/c4-appletv-companion)
@@ -53,7 +55,7 @@ device swap in every project, so the companion runs beside it instead (the
 
 | Driver | Package | What it is in Control4 |
 | --- | --- | --- |
-| **Apple TV Companion** | `appletv_companion.c4z` | A device added beside the stock Apple TV driver's device for the same Apple TV, one per Apple TV and room. It has no controls on Navigators and no connections: it shows the Apple TV's state and what it did in Composer, runs its room, and gives programming its events, variables and conditionals. |
+| **Apple TV Power Companion** | `appletv_companion.c4z` | A device added beside the stock Apple TV driver's device for the same Apple TV, one per Apple TV and room. It has no controls on Navigators and no connections: it shows the Apple TV's state and what it did in Composer, runs its room, and gives programming its events, variables and conditionals. |
 
 ### What 1.0 does
 
@@ -220,7 +222,7 @@ The driver's **Documentation** tab in Composer
 is the owner's manual; its section 3 has every step. In short:
 
 1. Install the package through **Driver > Add or Update Driver or Agent...**.
-2. Add **Apple TV Companion** in the Apple TV's room, beside the stock Apple
+2. Add **Apple TV Power Companion** in the Apple TV's room, beside the stock Apple
    TV driver's device, which stays as it is.
 3. Pick the Apple TV in **Apple TV Box**, run the action **Pair With Apple
    TV**, and type the PIN the TV shows into **Pairing PIN**.

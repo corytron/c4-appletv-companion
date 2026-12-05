@@ -122,7 +122,7 @@ CODENAME_SHAPE = 'letters, digits, single spaces and hyphens, such as "Name", "T
 
 # The sentence under the Documentation tab's "Changelog" heading.
 INTRO = (
-    "Every release of the Apple TV Companion driver, newest first; the build number is the "
+    "Every release of the Apple TV Power Companion driver, newest first; the build number is the "
     "Driver Version that Composer shows for each device."
 )
 

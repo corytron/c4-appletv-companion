@@ -1,4 +1,4 @@
-# Control4 ⇄ Apple TV companion driver
+# Control4 ⇄ Apple TV Power Companion driver
 
 A Control4 DriverWorks driver that runs **alongside Control4's stock Apple TV driver** and adds what the stock one lacks: the Apple TV's real power state, read from the box itself over Apple's Companion protocol, room logic built on it (a wake brings the room's video up on the Apple TV, a sleep turns the room off), and volume sent through the Apple TV while it is the room's source. The stock driver keeps navigation and Halo voice. Personal project for one home, **public on GitHub** (`corytron/c4-appletv-companion`) under the Apache License 2.0 so that others can use it (owner, 2026-12-04). Its process is the owner's Hue project's (`corytron/c4-hue-driver`, `~/projects/c4-hue-driver`), ported through the AWOL projector project (`~/projects/c4-awolvision-driver`, `docs/scaffold-design.md` here records how); the Hue project is the reference for anything this file does not settle. Replacing the stock driver entirely is a later option, not chosen (`docs/design.md`, "Later").
 

@@ -1,4 +1,4 @@
--- Development commands of the Apple TV Companion driver (dev builds only).
+-- Development commands of the Apple TV Power Companion driver (dev builds only).
 --
 -- tools/build.sh leaves every devcmds* module out of a release package; the
 -- driver hands this table to devloop.set_signed_commands, so only a signed

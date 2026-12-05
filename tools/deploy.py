@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deploy, record and reconcile the house installation of the Apple TV Companion driver.
+"""Deploy, record and reconcile the house installation of the Apple TV Power Companion driver.
 
 Ported from corytron/c4-awolvision-driver@99368f3 tools/deploy.py without AWOL's 2.0 cutover (its
 commit b83aba7, a move of the projector to a new package), which this driver has no use for: the file

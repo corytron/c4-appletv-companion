@@ -18,7 +18,7 @@ local fake = require("helpers.fake_c4")
 local log = require("common.log")
 
 local DRIVER = "appletv_companion"
-local NAME = "Apple TV Companion"
+local NAME = "Apple TV Power Companion"
 
 -- A light_v2 device and a TV device this project does not ship, as Composer
 -- would read them from their driver.xml.

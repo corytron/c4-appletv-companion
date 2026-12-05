@@ -1,14 +1,14 @@
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">
 <html>
 <head>
-<!-- The owner's manual of the Apple TV Companion driver (the Documentation
+<!-- The owner's manual of the Apple TV Power Companion driver (the Documentation
      tab). Its layout and style follow the owner's Hue and AWOL manuals. The
      texts quoted in it (Status, Last Action, the lists) are those of
      atv/app.lua and atv/room.lua; the rules are docs/v1-design.md's, with the
      owner's decisions of docs/design.md section 4. Keep them in step. -->
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
-<title>Apple TV Companion driver - documentation</title>
+<title>Apple TV Power Companion driver - documentation</title>
 <style type="text/css">
 body { font-family: "Segoe UI", Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.45; color: #222; background: #fff; margin: 16px 24px; max-width: 900px; }
 h1 { font-size: 22px; margin: 0 0 4px 0; }
@@ -29,7 +29,7 @@ code { font-family: Consolas, "Courier New", monospace; font-size: 13px; backgro
 </head>
 <body>
 
-<h1>Apple TV Companion</h1>
+<h1>Apple TV Power Companion</h1>
 <p class="subtitle">Follows an Apple TV's real power state, read from the Apple TV itself over the home network, and runs one Control4 room with it: the Apple TV wakes, the room comes on with the Apple TV as its source; the Apple TV goes to sleep, the room turns off; the room is turned off in Control4, the Apple TV goes to sleep. It runs <b>beside</b> Control4's own Apple TV driver, which keeps navigation, apps and voice. This is an independent, community-written driver: neither Apple's nor Control4's own.</p>
 
 <div class="note"><b>Version 1.0.</b> Keep a Composer backup before you install or update it, and keep the way back at hand (section 11, "Removing the companion"). What has been seen on real hardware, and what has not yet, is at the end of section 12.</div>
@@ -97,7 +97,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <h2 id="setup">3. Adding and pairing</h2>
 <ol>
 <li><b>Install the driver.</b> In Composer Pro, <b>Driver</b> &#9656; <b>Add or Update Driver or Agent&hellip;</b>, and open <code>appletv_companion.c4z</code>.</li>
-<li><b>Add the device in the Apple TV's room.</b> In <b>System Design</b>, select the room where the Apple TV is watched. In the <b>Items</b> pane, on the <b>Search</b> tab, type <code>Apple TV Companion</code> and add <b>Apple TV Companion</b> (manufacturer <code>corytron (community)</code>). One device per Apple TV and room. Leave Control4's own Apple TV device as it is.</li>
+<li><b>Add the device in the Apple TV's room.</b> In <b>System Design</b>, select the room where the Apple TV is watched. In the <b>Items</b> pane, on the <b>Search</b> tab, type <code>Apple TV Power Companion</code> and add <b>Apple TV Power Companion</b> (manufacturer <code>corytron (community)</code>). One device per Apple TV and room. Leave Control4's own Apple TV device as it is.</li>
 <li><b>Status</b> reads <code>Not paired: run the action Pair With Apple TV</code>. The driver has already asked the network for Apple TVs: <b>Apple TV Box</b> lists those that answered, each by its name, model and address, for example <code>Room A (AppleTV14&sbquo;1 at 10.0.2.180)</code>. A comma in a name shows as a similar mark, because Composer's lists use the comma to separate their items.</li>
 <li><b>Pick the Apple TV in Apple TV Box.</b> With one Apple TV on the network you may leave <code>None</code>: the driver then pairs with the only one found. With several it never guesses, and asks you to choose.</li>
 <li><b>Wake the Apple TV</b> and have its picture on the TV: the Apple TV shows the PIN on screen.</li>
@@ -345,7 +345,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 
 <!-- CHANGELOG -->
 
-<p class="caption">Apple TV Companion driver for Control4. Copyright 2026 Cory Fair; licensed under the Apache License, Version 2.0 (the LICENSE and NOTICE files that come with the driver). Apple, Apple TV and tvOS are trademarks of Apple Inc.; AirPlay and HomeKit are trademarks of Apple Inc. as well; Control4 and Composer are trademarks of Snap One, LLC. This project is not affiliated with, endorsed by or supported by Apple or Snap One.</p>
+<p class="caption">Apple TV Power Companion driver for Control4. Copyright 2026 Cory Fair; licensed under the Apache License, Version 2.0 (the LICENSE and NOTICE files that come with the driver). Apple, Apple TV and tvOS are trademarks of Apple Inc.; AirPlay and HomeKit are trademarks of Apple Inc. as well; Control4 and Composer are trademarks of Snap One, LLC. This project is not affiliated with, endorsed by or supported by Apple or Snap One.</p>
 
 </body>
 </html>

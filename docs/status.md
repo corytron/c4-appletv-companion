@@ -1,4 +1,4 @@
-# Status of the Apple TV companion driver (2026-12-04)
+# Status of the Apple TV Power Companion driver (2026-12-04)
 
 The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this

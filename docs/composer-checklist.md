@@ -93,7 +93,7 @@ The v1 contract numbers these steps from 3 on, under the sections below.
   with no address typed; an address only as the dealer's fallback); the
   stock driver's two Menu tap settings turned off in the same round; the
   name told apart from the stock driver in the Items search
-  ("Apple TV Companion", manufacturer "corytron (community)").
+  ("Apple TV Power Companion", manufacturer "corytron (community)").
 - **C. Pairing:** the pairing started from Composer, the PIN read on the TV
   by the owner and entered as the v1 contract says, the result shown in
   the device's rows; Allow Access other than "Everyone on the Same Network"

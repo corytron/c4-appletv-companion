@@ -1,4 +1,4 @@
--- Apple TV Companion driver (#2, docs/v1-design.md): follows the Apple TV's
+-- Apple TV Power Companion driver (#2, docs/v1-design.md): follows the Apple TV's
 -- real power state over Apple's Companion protocol and drives one room with
 -- it. This file wires Director's entry points; everything the driver does is
 -- atv/app.lua's (the glue of the contract's section 3.8), over the modules of
@@ -36,7 +36,7 @@ local transport = require("atv.transport")
 local app_module = require("atv.app")
 
 -- Prefix of every line this driver logs.
-local LOG_PREFIX = "Apple TV Companion"
+local LOG_PREFIX = "Apple TV Power Companion"
 log.set_prefix(LOG_PREFIX)
 
 -- What kind of build this is: tools/build.sh writes common/build_kind.lua

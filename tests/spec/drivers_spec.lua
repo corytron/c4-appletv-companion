@@ -243,7 +243,10 @@ describe("every driver (src/*/driver.xml)", function()
 				if field(bare, "combo") == "true" then
 					assert.equal(1, #proxies)
 					assert.equal(driver, proxies[1].name)
-					assert.truthy(proxies[1].attrs:find('name="' .. field(bare, "name") .. '"', 1, true))
+					-- The proxy's name is the one it was first released with; a driver renamed later
+					-- (appletv_companion, #34) keeps it, since an update must not change its proxy.
+					local first_name = ({ appletv_companion = "Apple TV Companion" })[driver] or field(bare, "name")
+					assert.truthy(proxies[1].attrs:find('name="' .. first_name .. '"', 1, true))
 				else
 					for _, proxy in ipairs(proxies) do
 						assert.truthy(proxy.attrs:find('proxybindingid="%d+"'), proxy.name .. ": a proxybindingid")
