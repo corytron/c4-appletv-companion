@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.0 "Juliette", build 48 (2026-12-04)
+
 ### Changed
 - The driver is now called **Apple TV Power Companion**, with a new icon in
   Composer: the Siri Remote in pixel art with lightning around it. It is the
