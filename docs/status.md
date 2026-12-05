@@ -4,7 +4,7 @@ The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**1.0 "Juliette" (build 44), the first release, runs on the house since 2026-12-04.**
+**1.0 "Juliette" (build 48), the first release, runs on the house since 2026-12-04.**
 The v1 driver (#2, pull request #11, contract [`v1-design.md`](v1-design.md))
 pairs with the Apple TV over the Companion protocol in its own Lua, finds it by
 mDNS, follows its power by push and drives one room. It ran on the house as a
