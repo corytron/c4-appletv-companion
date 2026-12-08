@@ -188,3 +188,7 @@ None yet.
 ## History
 
 None yet.
+
+## Archive
+
+History moved out of the contracts above (answered decisions, source lists, past test rounds; none is a current rule): [`archive/edge-cases-appletv-history.md`](archive/edge-cases-appletv-history.md), [`archive/edge-cases-control4-history.md`](archive/edge-cases-control4-history.md), [`archive/c4-av-guidelines-history.md`](archive/c4-av-guidelines-history.md).
