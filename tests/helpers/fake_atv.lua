@@ -14,6 +14,7 @@
 --   box:attach(on_bytes, on_closed)      -- where the box's bytes go, and how it hangs up
 --   box:flush()                          -- deliver what the box has queued (and what that causes)
 --   box:push_power(raw[, event_name])    -- push a SystemStatus/TVSystemStatus event now
+--   box.power_pushes = false             -- #42: the state still changes but no power push is sent
 --   box:stall() / box:resume()           -- stop answering (the link stays up) / answer again
 --   box:drop([reason])                   -- the box closes the connection: on_closed(reason)
 --   box.received                         -- every message from the client: { frame = type, message = t }
@@ -25,6 +26,9 @@
 --   power = 3              the state the box is in (1 asleep, 2 screensaver, 3 awake, 4 idle)
 --   push_on_connect = true push the state right after answering _systemInfo (hardware T4)
 --   event_name = "TVSystemStatus"   the name of pushes (the house's box sent only that one)
+--   power_pushes = true    false: the box sends no SystemStatus/TVSystemStatus at all, not even on
+--                          connect or after a Wake (hid_echo), while its state still changes and
+--                          FetchAttentionState still tells it (#42, the Office box on 2026-12-07)
 --   fetch = "answer"       FetchAttentionState: "answer" (state), "error" (No request handler,
 --                          58822, as newer tvOS), or "silent"
 --   tvrc = "answer"        TVRCSessionStart: "answer" (echo) or "error"
@@ -148,6 +152,7 @@ function fake_atv.new(opts)
 		power = opts.power or 3,
 		push_on_connect = opts.push_on_connect ~= false,
 		event_name = opts.event_name or "TVSystemStatus",
+		power_pushes = opts.power_pushes ~= false,
 		fetch = opts.fetch or "answer",
 		tvrc = opts.tvrc or "answer",
 		hid = opts.hid or "answer",
@@ -333,12 +338,13 @@ function Box:_error(request, text, code)
 	})
 end
 
--- Push the power state now (raw 1 to 4, or anything to test unknown values).
+-- Push the power state now (raw 1 to 4, or anything to test unknown values); with power_pushes
+-- false only the state changes.
 function Box:push_power(raw, event_name)
 	if raw == 1 or raw == 2 or raw == 3 or raw == 4 then
 		self.power = raw
 	end
-	if self.session then
+	if self.session and self.power_pushes then
 		self:_send({ { "_i", event_name or self.event_name }, { "_x", 1234 }, { "_t", 1 }, { "_c", { state = raw } } })
 	end
 end

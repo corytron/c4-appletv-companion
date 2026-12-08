@@ -14,6 +14,15 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Fixed
+- The driver notices when the Apple TV keeps its connection but stops
+  reporting its power, and recovers by itself: it asks the Apple TV for its
+  state when a wake it sent is not confirmed within 10 seconds, or when the
+  Apple TV sends anything while the driver believes it asleep, acts on what
+  it answers and asks it to report its power again, and reconnects at once
+  if it does not answer. Before, a remote wake or sleep could be missed for
+  hours until **Reconnect Now** (#42).
+
 ## 1.0 "Juliette", build 52 (2026-12-05)
 
 ### Fixed

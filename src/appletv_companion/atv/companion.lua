@@ -14,6 +14,8 @@
 --                                  -- box's _em text, "timeout" (5 s) or "closed"; returns the _x
 --   c:hid(code, cb)            -- one release-only _hidC (research 7.9); companion.HID has the codes
 --   c:sleep(cb), c:wake(cb)    -- _hidC 12 and 13
+--   c:check(reason, cb)        -- ask the box its state now (#42, "State check" below); true, or nil
+--                              -- and "not connected" (cb is not called then)
 --   c:close()                  -- the clean disconnect of research 7.11, then the transport is closed
 --
 -- transport: an object with transport:send(bytes) and transport:close(flush), the shape of
@@ -35,11 +37,12 @@
 --            pyatv's, kept to stay on the verified path)
 --   crypto, opack, tlv8, frame   the modules of sections 3.1 and 3.2 (defaults: require "atv.<name>")
 --   xid, sid    the first transaction id and the local session id (specs only; default random)
---   timeout_ms (5000), liveness_ms (15000)
+--   timeout_ms (5000), liveness_ms (15000), check_interval_ms (10000)
 --
 -- Reasons given to on_end:
 --   "closed"         c:close()
---   "stalled"        two liveness requests in a row went unanswered (owner Q16, contract 3.3)
+--   "stalled"        two liveness requests in a row went unanswered (owner Q16, contract 3.3), or a
+--                    state check did (#42): detail = "check", info = { reason = the check's reason }
 --   "disconnected"   the transport ended by itself; detail = the transport's reason
 --   "verify_failed"  pair-verify failed; detail = atv/pairing.lua's reason ("authentication",
 --                    "identity", "signature", ...), info = its info
@@ -51,17 +54,32 @@
 --
 -- Power (research 7.8): SystemStatus and TVSystemStatus pushes carry _c.state 1 asleep, 2
 -- screensaver, 3 awake, 4 idle; anything else is "unknown" and changes nothing (G3). on_power gets
--- every push, the connect-time FetchAttentionState answer (how = "fetch"), and a liveness answer
--- (how = "probe") only when its state differs from the last one reported. Collapsing repeats and
--- screensaver/awake (G2) is the room's job.
+-- every push, the connect-time FetchAttentionState answer (how = "fetch"), a liveness answer
+-- (how = "probe") only when its state differs from the last one reported, and every state check's
+-- answer (how = "check"), equal or not, so the caller can compare it with what it believed.
+-- Collapsing repeats and screensaver/awake (G2) is the room's job.
+--
+-- State check (#42: a box, tvOS 26.6.1, kept the session and its other events but stopped pushing
+-- SystemStatus/TVSystemStatus for hours): c:check(reason, cb) sends FetchAttentionState (5 s). An
+-- answer re-sends the _interest registrations of SystemStatus and TVSystemStatus and goes to
+-- on_power as how = "check"; an _em answer re-registers too (the box is there) and reports nothing;
+-- no answer within 5 s ends the session as "stalled" (detail "check"), except on a connection that
+-- does not probe (its FetchAttentionState never answered, N1), where the registrations go out with
+-- the request and a silence ends nothing. One check at a time, and one per CHECK_INTERVAL_MS (10 s)
+-- from the start of the last: a check asked while one is out joins it; one asked within the 10 s
+-- waits for their end (several join), and a power push meanwhile drops it (the pushes flow). cb(name)
+-- on an answer with a state; cb(nil, err): the _em text, "timeout", "closed" or "pushed". The
+-- caller decides when to check: nothing here asks on a timer. A liveness answer that differs from
+-- the last state (a push was missed) re-registers as well.
 --
 -- Liveness (contract 3.3, owner Q16): while the last known state is not asleep, a FetchAttentionState
 -- goes out every 15 s; a request unanswered within 5 s is a miss, any answer (even an _em error) clears
--- the misses, and the second miss in a row ends the session as "stalled". Nothing is sent while asleep;
--- a probe still out when the box falls asleep does not count. Probing runs only on a connection whose
--- connect-time FetchAttentionState was answered (with a state or an _em): a box that never answers
--- it would otherwise be closed and reopened every half-minute (edge-cases-appletv N1); such a
--- connection relies on TCP keep-alive and the pushes, and on_ready says so (info.probing = false).
+-- the misses, and the second miss in a row ends the session as "stalled". No probe is sent while
+-- asleep (a state check is the caller's); a probe still out when the box falls asleep does not count.
+-- Probing runs only on a connection whose connect-time FetchAttentionState was answered (with a
+-- state or an _em): a box that never answers it would otherwise be closed and reopened every
+-- half-minute (edge-cases-appletv N1); such a connection relies on TCP keep-alive and the pushes,
+-- and on_ready says so (info.probing = false).
 --
 -- Connect sequence (research 7.3, pyatv's CompanionAPI.connect then CompanionPower.initialize,
 -- local/ref/pyatv/pyatv/protocols/companion/api.py and __init__.py): pair-verify; _systemInfo;
@@ -84,6 +102,9 @@ companion.P_OPACK = 0x09
 companion.TIMEOUT_MS = 5000
 companion.LIVENESS_MS = 15000
 companion.LIVENESS_MISSES = 2
+companion.CHECK_INTERVAL_MS = 10000 -- #42: one state check per 10 s at most
+-- The events that carry the power state (research 7.8), registered for in this order.
+companion.POWER_EVENTS = { "SystemStatus", "TVSystemStatus" }
 companion.DEFAULT_NAME = pairing.DEFAULT_NAME
 companion.DEFAULT_MODEL = "iPhone10,6"
 
@@ -274,6 +295,7 @@ function companion.new(transport, credentials, opts)
 	init_wire(c, transport, opts)
 	c.credentials = credentials
 	c.liveness_ms = opts.liveness_ms or companion.LIVENESS_MS
+	c.check_interval_ms = opts.check_interval_ms or companion.CHECK_INTERVAL_MS
 	c.local_sid = opts.sid
 	c.opts = opts
 	c.pending = {}
@@ -456,9 +478,26 @@ function Session:_fire(name, content)
 	return self:_send_message(name, 2, content, self:_next_xid())
 end
 
+-- Register for an event; listed once for the clean disconnect's _deregEvents however often sent.
 function Session:_subscribe(event)
-	self.subscribed[#self.subscribed + 1] = event
+	local listed = false
+	for _, name in ipairs(self.subscribed) do
+		listed = listed or name == event
+	end
+	if not listed then
+		self.subscribed[#self.subscribed + 1] = event
+	end
 	self:_event("_interest", { _regEvents = self.opack.array({ event }) })
+end
+
+-- The power events' registrations again (#42), as the connect sequence sent them.
+function Session:_resubscribe()
+	for _, event in ipairs(companion.POWER_EVENTS) do
+		if self.state ~= "ready" then
+			return
+		end
+		self:_subscribe(event)
+	end
 end
 
 function Session:hid(code, cb)
@@ -604,6 +643,10 @@ end
 function Session:_power(raw, how, source)
 	raw = tonumber(raw)
 	local name = companion.power_name(raw)
+	if how == "push" and self.check_queued then
+		self.log.debug("companion: a power push came; the waiting state check is dropped")
+		self:_drop_queued_check("pushed")
+	end
 	if name ~= "unknown" then
 		self.power = name
 		local asleep = name == "asleep"
@@ -661,9 +704,109 @@ function Session:_probe()
 		end
 		self.misses = 0
 		if err == nil and content.state ~= nil then
+			local raw = tonumber(content.state)
+			if raw ~= self.power_raw and companion.power_name(raw) ~= "unknown" then
+				-- A push was missed (#42): ask for the power events again.
+				self.log.info("companion: a liveness answer shows %s, which no push reported: power events"
+					.. " registered again", companion.power_name(raw))
+				self:_resubscribe()
+			end
 			self:_power(content.state, "probe")
 		end
 	end)
+end
+
+-- State checks (#42; "State check" in the header) ------------------------------------------------
+
+local function finish_check(entry, name, err)
+	local cbs = entry.cbs
+	entry.cbs = {}
+	for _, cb in ipairs(cbs) do
+		cb(name, err)
+	end
+end
+
+function Session:check(reason, cb)
+	if self.state ~= "ready" then
+		return nil, "not connected"
+	end
+	cb = cb or function() end
+	reason = tostring(reason or "check")
+	local current = self.check_out or self.check_queued
+	if current then
+		current.cbs[#current.cbs + 1] = cb
+		return true
+	end
+	local entry = { reason = reason, cbs = { cb } }
+	if self.check_cooldown then
+		self.check_queued = entry
+		self.log.debug("companion: state check (%s) waits for the end of the last one's %d s", reason,
+			math.floor(self.check_interval_ms / 1000))
+		return true
+	end
+	self:_send_check(entry)
+	return true
+end
+
+function Session:_send_check(entry)
+	self.check_out = entry
+	self.check_cooldown = self:_after(self.check_interval_ms, function()
+		self.check_cooldown = nil
+		local queued = self.check_queued
+		if queued and self.state == "ready" then
+			self.check_queued = nil
+			self:_send_check(queued)
+		end
+	end)
+	self.log.debug("companion: state check (%s)", entry.reason)
+	if not self.probing then
+		-- N1: this box never answered FetchAttentionState; register again without waiting for one.
+		self:_resubscribe()
+	end
+	local xid = self:request("FetchAttentionState", {}, function(content, err)
+		if self.check_out == entry then
+			self.check_out = nil
+		end
+		self:_check_answer(entry, content, err)
+	end)
+	if xid == nil and self.check_out == entry then
+		self.check_out = nil
+		finish_check(entry, nil, "closed")
+	end
+end
+
+function Session:_check_answer(entry, content, err)
+	if err == "closed" then
+		return finish_check(entry, nil, "closed")
+	end
+	if err == "timeout" then
+		finish_check(entry, nil, "timeout")
+		if self.probing and self.state == "ready" then
+			self.log.warn("companion: no answer to a state check (%s) within %d s: the session is stalled",
+				entry.reason, math.floor(self.timeout_ms / 1000))
+			self:_end("stalled", "check", { reason = entry.reason })
+		end
+		return
+	end
+	self.misses = 0
+	if self.probing then
+		self:_resubscribe()
+	end
+	if err ~= nil then
+		self.log.debug("companion: the state check (%s) was answered with an error: %s", entry.reason, err)
+		return finish_check(entry, nil, err)
+	end
+	local name = companion.power_name(content.state)
+	self:_power(content.state, "check", "check (" .. entry.reason .. ")")
+	finish_check(entry, name)
+end
+
+function Session:_drop_queued_check(err)
+	local queued = self.check_queued
+	self.check_queued = nil
+	if queued then
+		finish_check(queued, nil, err)
+	end
 end
 
 -- The transport ended by itself.
@@ -714,6 +857,12 @@ function Session:_end(reason, detail, info, transport_gone)
 	for _, entry in pairs(pending) do
 		entry.cb(nil, "closed")
 	end
+	local out = self.check_out
+	self.check_out = nil
+	if out then
+		finish_check(out, nil, "closed")
+	end
+	self:_drop_queued_check("closed")
 	self.log.debug("companion: session ended (%s%s)", reason, detail and (", " .. tostring(detail)) or "")
 	local handler = self.handlers["end"]
 	if handler then
