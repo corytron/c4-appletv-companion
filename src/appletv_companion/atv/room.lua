@@ -671,6 +671,9 @@ function R:confirm_due()
 		self.log.info("room: no wake followed the early sign; the room is not on the Apple TV")
 		return
 	end
+	-- The room is off again, so a wake that follows is a wake into an off room (R1), not this sign's
+	-- own: forget the sign's time (#47). early_spent stays: later signs in this sleep still act once.
+	self.early_at = nil
 	self:room_command("off", "room_off", early.kept and "the Apple TV went to sleep"
 		or ("the Apple TV did not wake within " .. seconds(room.EARLY_WAKE_CONFIRM_MS) .. " of its early sign"))
 end
@@ -689,6 +692,7 @@ function R:asleep(now, how)
 	self.asleep_at, self.early_spent = now, false
 	self:end_early()
 	self.sleep_pending = false
+	self:disarm("box_sleep") -- a Room Off's sleep has nothing left to do; a later wake is the person's (#47)
 	if self:disarm("hold") then
 		self:say("Room left off: the Apple TV went back to sleep")
 	end
