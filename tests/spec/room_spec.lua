@@ -1312,6 +1312,7 @@ describe("atv.room", function()
 			assert.equal("casting", h.r:snapshot().cast)
 			says(h, "AirPlay on the Apple TV it woke: it sleeps 20 s after AirPlay ends")
 			h.clear()
+			h.checks = 0
 			return h
 		end
 
@@ -1504,6 +1505,56 @@ describe("atv.room", function()
 			h.advance(CHECK)
 			assert.same({ "select_room" }, h.calls)
 			assert.is_nil(h.r:snapshot().cast)
+		end)
+
+		it("review: the record still shows the session at the first check: the next try sees the end", function()
+			local h = casting()
+			h.r:on_box_event("NowPlayingInfo")
+			h.advance(CHECK)
+			assert.equal(1, h.checks)
+			h.r:on_airplay("session") -- the record lags the events
+			h.advance(CHECK)
+			assert.equal(2, h.checks)
+			h.r:on_airplay("none")
+			assert.equal("ended", h.r:snapshot().cast)
+			h.advance(WAIT)
+			assert.same({ "sleep_box" }, h.calls)
+		end)
+
+		it("review: at most CAST_CHECK_TRIES checks per burst; no answer tries again", function()
+			local h = casting()
+			h.r:on_box_event("NowPlayingInfo")
+			for _ = 1, room.CAST_CHECK_TRIES do
+				h.advance(CHECK)
+				h.r:on_airplay(nil)
+			end
+			h.advance(CHECK * 5)
+			assert.equal(room.CAST_CHECK_TRIES, h.checks)
+			assert.equal("casting", h.r:snapshot().cast)
+		end)
+
+		it("review: a wake soon after this rule's own sleep is a person's: the room comes on, a new cast is followed",
+			function()
+			local h = casting()
+			ended(h)
+			h.advance(WAIT)
+			assert.same({ "sleep_box" }, h.calls)
+			h.power("asleep")
+			h.advance(DELAY)
+			assert.same({ "sleep_box", "room_off" }, h.calls)
+			h.advance(5000)
+			h.power("awake") -- the next cast, 7 s after the sleep
+			assert.same({ "sleep_box", "room_off", "select_room" }, h.calls)
+			assert.equal("woke", h.r:snapshot().cast)
+		end)
+
+		it("review: the room selecting the Apple TV during the wait keeps it awake", function()
+			local h = casting({ room = OTHER })
+			ended(h)
+			h.room(PROXY)
+			says(h, "Apple TV left awake: the room selected it after AirPlay ended")
+			h.advance(WAIT * 2)
+			assert.same({}, h.calls)
 		end)
 
 		it("a room on another source: the box sleeps, the room is left alone", function()

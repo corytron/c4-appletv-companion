@@ -56,7 +56,10 @@ State kept by `atv/room.lua` (`cast` in the snapshot): nothing, `woke`,
    changes 1 to 3 s after the box's events); asks meanwhile share it. Its
    answer is "session" (the box's record has bit 0x20000), "none" (the
    record without it) or nothing (no answer, or the question could not go
-   out), which changes nothing.
+   out). A burst of events gives up to `CAST_CHECK_TRIES` (3) checks, 2 s
+   apart: an answer that changes nothing (no answer, "session" while
+   `casting`, "none" while `woke`) leads to the next try, so a record that
+   lags the events is still read (review of #69).
 3. **Woke → casting** on "session". `woke` lasts `CAST_START_WINDOW_MS`
    (120 s) from the wake: every box event inside it asks a check (a video
    cast sets the bit only at playback, ~17 s after the wake). Past it, or
@@ -99,6 +102,8 @@ toward the room-command cap (EC4 F2), and it is never repeated
 | Sleep proxy answer | ignored (port 0) |
 | Audio-only AirPlay, screen mirroring of a phone | not captured; assumed to set the same bit (§2 is AirPlay's receiver state, not the media's) |
 | Driver restarted during a session | the first reading is a baseline: no `woke`, nothing at the end |
+| A new cast or the remote within 20 s of this rule's own sleep | a person's wake: `wake_guard` does not count this rule's sleep as Control4's (it does for a sleep after a Room Off), so the room comes on and a new session is followed (review of #69) |
+| The room selects the Apple TV during the wait | the wait is dropped: someone wants the Apple TV (review of #69) |
 
 ## 5. Settings, events, documentation
 
