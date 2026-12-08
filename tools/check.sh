@@ -49,6 +49,18 @@
 #                frame, object, embed, form, link or event handler, only relative src
 #                and stylesheet addresses (the Hue project's security review of 2026-11-13,
 #                finding I-7)
+#   gpu-roomsim  tools/gpu/roomsim.sh: the room logic's Monte Carlo (gpu_toolkit.roomsim, a million
+#                trials) fails on any invariant violation
+#   gpu-oracle   tools/gpu/oracle.sh: tests/spec/oracle_spec.lua over ORACLE_COUNT (default here
+#                20000) more ChaCha20-Poly1305 vectors made on the GPU (gpu_toolkit.cryptovec)
+#   gpu-fuzz     tools/gpu/fuzz.sh: GPU-mutated OPACK and TLV8 inputs (gpu_toolkit.fuzzgen, FUZZ_COUNT,
+#                default 100000 a format) through the driver's decoders, on every core
+#   gpu-icons    tools/gpu/icons.sh: the icons drawn again and compared with the committed PNGs
+#                (gpu_toolkit.imgdiff)
+#   The gpu-* checks are the maintainer's optional GPU hooks (docs/gpu-checks.md): they need the
+#   GPU toolkit at GPU_TOOLKIT (default ~/projects/gpu-toolkit) and, anywhere it is not installed
+#   (CI included), report "skip <name> (no GPU toolkit)" and pass, also with --strict. CI runs none of
+#   them; the committed oracle vectors run in lua-test, on the CPU.
 #
 # The checks run at the same time (the Hue project's #456): each one's output is kept apart
 # and reported in the order above as soon as it and every check before it are
@@ -59,7 +71,10 @@
 # runs everything one at a time, for debugging.
 #
 # One line per check: "ok <name>", "FAIL <name>" followed by the output of the
-# failing command(s), or "skip <name> (<tool> not installed)". Exit 1 when a
+# failing command(s), or "skip <name> (<tool> not installed)"; a check that
+# finds it cannot run where it is (a gpu-* check without the GPU toolkit) exits
+# with SKIP_STATUS and is "skip <name> (<the last line it printed>)", a pass
+# even with --strict. Exit 1 when a
 # check failed, 2 on a usage error (JOBS not a whole number from 1 included),
 # else 0. Tools are looked up on PATH with ~/.local/bin first, where
 # tools/setup-checks.sh installs them.
@@ -69,7 +84,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.local/bin:$PATH"
 
-ALL_CHECKS=(lua-lint lua-test lua-limits shell python-lint python-test xml powershell workflows secrets house changelog links doc-tabs)
+ALL_CHECKS=(lua-lint lua-test lua-limits shell python-lint python-test xml powershell workflows secrets house changelog links doc-tabs gpu-roomsim gpu-oracle gpu-fuzz gpu-icons)
 
 usage() {
 	echo "usage: tools/check.sh [--strict] [--only <name>...]" >&2
@@ -86,6 +101,9 @@ tools_for() {
 		shell) echo shellcheck ;;
 		python-lint) echo ruff ;;
 		python-test | xml | house | changelog | doc-tabs) echo python3 ;;
+		# The GPU hooks look for what they need themselves, after the toolkit,
+		# so that they skip rather than fail where it is not installed.
+		gpu-roomsim | gpu-oracle | gpu-fuzz | gpu-icons) echo bash ;;
 		links) echo python3 git ;;
 		powershell) echo pwsh ;;
 		workflows) echo actionlint zizmor ;;
@@ -113,7 +131,7 @@ check_lua_limits() {
 }
 
 check_shell() {
-	local files=(tools/*.sh)
+	local files=(tools/*.sh tools/gpu/*.sh)
 	if [[ -f setup-vm.sh ]]; then
 		files+=(setup-vm.sh)
 	fi
@@ -267,6 +285,26 @@ check_doc_tabs() {
 	run python3 -I tools/check_doc_tabs.py
 }
 
+# The GPU hooks (docs/gpu-checks.md). Each script exits with SKIP_STATUS, after
+# a line that says why, where the GPU toolkit is not installed.
+SKIP_STATUS=77
+
+check_gpu_roomsim() {
+	run tools/gpu/roomsim.sh
+}
+
+check_gpu_oracle() {
+	ORACLE_COUNT="${ORACLE_COUNT:-20000}" run tools/gpu/oracle.sh
+}
+
+check_gpu_fuzz() {
+	run tools/gpu/fuzz.sh
+}
+
+check_gpu_icons() {
+	run tools/gpu/icons.sh
+}
+
 strict=no
 selected=()
 while [[ $# -gt 0 ]]; do
@@ -366,8 +404,12 @@ start_check() {
 	(
 		trap - INT
 		status=fail
-		if "check_${to_run[$index]//-/_}" >"$results/$index.log" 2>&1; then
+		rc=0
+		"check_${to_run[$index]//-/_}" >"$results/$index.log" 2>&1 || rc=$?
+		if [[ "$rc" -eq 0 ]]; then
 			status=ok
+		elif [[ "$rc" -eq "$SKIP_STATUS" ]]; then
+			status=skipped
 		fi
 		set_status "$index" "$status"
 	) &
@@ -417,6 +459,7 @@ report_ready() {
 		case "$status" in
 			ok) echo "ok $name" ;;
 			skip) echo "skip $name ($tool not installed)" ;;
+			skipped) echo "skip $name ($(tail -n 1 "$results/$printed.log"))" ;;
 			missing)
 				echo "FAIL $name ($tool not installed)"
 				failed+=("$name")
