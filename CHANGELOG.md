@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.0 "Juliette", build 69 (2026-12-08)
+
 ### Fixed
 - After a wake that did not take, selecting the Apple TV again within 20 s
   wakes it again; before, no new wake was sent and the room stayed on a
