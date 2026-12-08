@@ -47,10 +47,17 @@ here and not on the front page of `README.md`.
 
 ## Feature contracts
 
-[`design.md`](design.md) is the only one so far (above). Every feature
+[`design.md`](design.md) (above) and the one below. Every feature
 contract has a "Control4 guidelines" section that answers the checklist
 below (`CLAUDE.md`).
 
+- [`volume-design.md`](volume-design.md) (contract, 2026-12-08): the Apple
+  TV Volume driver (#13, option C of
+  [`research/volume-routing.md`](research/volume-routing.md)), a separate
+  `avswitch` driver in line that turns a room's volume presses into
+  Companion HID steps through the companion; the owner's decisions on the
+  research's questions, the wire between the two drivers, the ramp rules,
+  the GPU simulation and the measured-run ledger.
 - [`c4-av-guidelines.md`](c4-av-guidelines.md) (current): the checklist.
   What Control4 expects of a driver that selects a room's source, turns
   rooms off and sends volume, in function and in UI, item by item (71
