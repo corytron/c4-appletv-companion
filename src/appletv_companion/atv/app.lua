@@ -170,6 +170,7 @@ app.ACTIONS = { PAIR = "Pair With Apple TV", FORGET = "Forget Pairing", RECONNEC
 app.PROPERTIES = {
 	"Apple TV Box", "Pairing PIN", "Address", "Room", "Apple TV Source", "Room Automation",
 	"Switch From Another Source", "Room Off Delay (s)", "Sleep At Room Off", "Wake On Room Select",
+	"Sleep After AirPlay (s)",
 }
 
 -- Composer property -> room.lua setting.
@@ -179,6 +180,7 @@ local SETTINGS = {
 	["Room Off Delay (s)"] = "room_off_delay_s",
 	["Sleep At Room Off"] = "sleep_at_room_off",
 	["Wake On Room Select"] = "wake_on_room_select",
+	["Sleep After AirPlay (s)"] = "sleep_after_airplay_s",
 }
 
 local CLASS = { asleep = "off", awake = "on", screensaver = "on", idle = "on" }
@@ -485,6 +487,7 @@ function A:destroy()
 		pcall(function() self.query.handle:cancel() end)
 	end
 	self.query = nil
+	self.airplay_query = nil
 	pcall(self.mod.transport.stop)
 	if self.room then
 		self.room:stop()
@@ -535,6 +538,7 @@ function A:room_actions()
 		room_off = function() self:room_command("ROOM_OFF") end,
 		sleep_box = function() self:box_command("sleep") end,
 		wake_box = function() self:box_command("wake") end,
+		check_airplay = function() self:check_airplay() end,
 		fire_event = function(name) self:fire(name) end,
 		set_variable = function(name, value) self:set_var(name, value) end,
 		last_action = function(text) self:last_action(text) end,
@@ -803,6 +807,12 @@ end
 
 -- One mDNS window at a time; a second caller waits for the same answers.
 function A:discover(cb)
+	if self.airplay_query then
+		-- Discovery wins the one mDNS window; the AirPlay rule asks again at the next event.
+		local q = self.airplay_query
+		self.airplay_query = nil
+		pcall(function() q.handle:cancel() end)
+	end
 	if self.query then
 		table.insert(self.query.waiting, cb)
 		return
@@ -830,6 +840,41 @@ function A:discover(cb)
 		return
 	end
 	q.handle = handle
+end
+
+-- #68: one question for the paired box's AirPlay record; its answer goes to the
+-- room as "session" (bit 0x20000 set), "none", or nil (no answer, or the
+-- question could not go out). One at a time; never while discovery runs.
+function A:check_airplay()
+	if self.airplay_query or self.query or self.stopped then return end
+	local identity = self.store:record().identity
+	if type(identity) ~= "string" or identity == "" then return end
+	local mdns = self.mod.mdns
+	local q = {}
+	local function finish(entry, early)
+		if self.airplay_query ~= q then return end
+		self.airplay_query = nil
+		if early and q.handle then
+			-- The box answered: the window ends now, so discovery or the next check is not "busy".
+			pcall(function() q.handle:cancel() end)
+		end
+		local state = entry and (mdns.airplay_session(entry) and "session" or "none") or nil
+		self.log.debug("AirPlay check: %s", tostring(state or "no answer"))
+		self.room:on_airplay(state)
+	end
+	local handle, err = self.mod.transport.mdns_query({
+		on_answer = function(entries)
+			local entry = mdns.find(entries, identity)
+			if entry then finish(entry, true) end
+		end,
+		on_done = function(entries) finish(entries and mdns.find(entries, identity)) end,
+	}, app.DISCOVERY_MS, mdns.AIRPLAY_SERVICE)
+	if not handle then
+		self.log.debug("AirPlay check not sent: %s", tostring(err))
+		return
+	end
+	q.handle = handle
+	self.airplay_query = q
 end
 
 -- The Apple TVs of an answer window: an identity, a real port, a LAN address.
@@ -1091,6 +1136,7 @@ function A:box_event(link, name)
 	if link.reading and link.class == "off" and app.EARLY_WAKE_EVENTS[name] then
 		self.room:on_power("awake", "early")
 	end
+	self.room:on_box_event(name)
 	if self.link == link and link.class ~= "on" then
 		self:activity(link, name)
 	end

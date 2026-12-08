@@ -249,6 +249,25 @@ M.both = (function()
 	return m:bytes()
 end)()
 
+-- #68: box A's AirPlay record as a legacy answer to _airplay._tcp.local: its
+-- psi is box A's rpMRtID (the house's boxes, docs/cast-end-design.md §2),
+-- `flags` as given (0x18644 idle, 0x38644 during a session), `port` 7000 or
+-- 0 (a sleep proxy).
+function M.airplay_a(flags, port)
+	local b = {
+		key = "ap", label = "Room A", host = "Room-A", port = port or 7000,
+		txt = { "acl=0", "deviceid=00:00:5E:00:53:B1", "features=0x4A7FDFD5,0x3C177FDE", "flags=" .. flags,
+			"model=AppleTV14,1", "psi=" .. M.ID_A, "vv=1" },
+		a = { ip4(10, 0, 2, 180) },
+	}
+	local m = M.message():header(0x4331, 0x8400, 1, 1, 0, count(b))
+	m:labels({ mark = "svc" }, "_airplay", { mark = "tcp" }, "_tcp", { mark = "local" }, "local"):root()
+	m:u16(M.T_PTR):u16(0x8001)
+	ptr_record(m, b)
+	box_records(m, b)
+	return m:bytes()
+end
+
 -- Someone else's question (QR clear), as the binding could hear it.
 M.query = (function()
 	local m = M.message():header(0, 0, 1, 0, 0, 0)

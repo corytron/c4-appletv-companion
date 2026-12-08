@@ -178,7 +178,8 @@ describe("Apple TV Power Companion driver", function()
 			for body in bare:gmatch("<property>(.-)</property>") do names[#names + 1] = field(body, "name") end
 			assert.same({ "Driver Version", "Status", "Power", "Last Action", "Apple TV Found", "Apple TV Box",
 				"Pairing PIN", "Address", "Room", "Apple TV Source", "Room Automation", "Switch From Another Source",
-				"Room Off Delay (s)", "Sleep At Room Off", "Wake On Room Select", "Debug Mode", "Dev Server" }, names)
+				"Room Off Delay (s)", "Sleep At Room Off",
+				"Wake On Room Select", "Sleep After AirPlay (s)", "Debug Mode", "Dev Server" }, names)
 			local block = xml:match("<!%-%- DEV%-ONLY BEGIN.-<!%-%- DEV%-ONLY END %-%->")
 			assert.truthy(block and block:find("<name>Dev Server</name>", 1, true))
 		end)

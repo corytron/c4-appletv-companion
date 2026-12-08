@@ -36,6 +36,13 @@
 --                     (its id 1000, 1010, 1026, 1027, 1030 or its name);
 --                     → true when the variable is one this module reads.
 --                     The first value of 1000 is a baseline (EC4 §1.3).
+--   r:on_box_event(name)  any other event the box pushes (atv/app.lua passes
+--                     NowPlayingInfo, SupportedActions, _iMC,
+--                     MediaControlStatus, PushSiriRemoteInfo): the moments
+--                     the AirPlay rule looks (#68)
+--   r:on_airplay(state)  the answer to check_airplay: "session" (the box's
+--                     AirPlay record shows a session), "none", or anything
+--                     else for no answer (ignored)
 --   r:on_settings(t)  merges the settings `t` holds (keys below, or the
 --                     Composer property names); a value that does not parse
 --                     keeps the previous one.
@@ -56,6 +63,8 @@
 --                        2026-12-04: 2 s, was 5)
 --   sleep_at_room_off    Sleep At Room Off, default true (Q10)
 --   wake_on_room_select  Wake On Room Select, default true (Q13)
+--   sleep_after_airplay_s  Sleep After AirPlay (s), 0 to 300, default 20
+--                        (#68, owner 2026-12-08); 0 turns the rule off
 --   proxy_id             the stock Apple TV's media_player proxy id, the value
 --                        variable 1000 holds while the room is on it; 0 or
 --                        false for none (then nothing acts: L5, L6)
@@ -67,6 +76,8 @@
 --   room_off()        ROOM_OFF to the room
 --   sleep_box()       Companion HID Sleep
 --   wake_box()        Companion HID Wake
+--   check_airplay()   ask the network once for the box's AirPlay record;
+--                     the answer comes back through r:on_airplay (#68)
 --   fire_event(name)  one of room.EVENTS
 --   set_variable(name, value)  POWER_STATE ("ASLEEP", "AWAKE",
 --                     "SCREENSAVER", "IDLE", "UNKNOWN") and AWAKE ("1" or
@@ -144,6 +155,19 @@
 --     state within C4_WAKE_WINDOW_MS.
 --   At most CAP_ACTIONS automatic room commands in CAP_WINDOW_MS, then room
 --     commands pause for CAP_PAUSE_MS (EC4 F2).
+--   Sleep After AirPlay (#68, docs/cast-end-design.md §3): a pushed wake
+--     that is not Control4's and had no PushSiriRemoteInfo within
+--     C4_WAKE_WINDOW_MS before it starts "woke"; box events then ask a
+--     check of the box's AirPlay record (one at a time, CAST_CHECK_DELAY_MS
+--     after the event). "session" within CAST_START_WINDOW_MS of the wake
+--     makes it "casting"; in "casting", "none" makes it "ended" and arms the
+--     wait (Sleep After AirPlay); in "ended", an event later than
+--     CAST_END_BURST_MS after the end asks again: "session" is a new cast
+--     (the wait dropped), "none" is something opened on the Apple TV (the
+--     wait dropped, the rule done). At the end of the wait an awake box is
+--     put to sleep, and the sleep rule turns the room off. A remote
+--     (PushSiriRemoteInfo), a sleep, a lost connection, a first or
+--     reconnect reading, Room Automation Off or the setting at 0 end it.
 --   Screensaver and idle count as on (Q11, P6, P7); an unknown pushed value
 --     is ignored and the last state kept (G3, P8); a lost connection shows
 --     Unknown, drops a pending select and keeps a room off already decided
@@ -176,6 +200,12 @@ room.CAP_PAUSE_MS = 600000
 room.WANT_WAKE_AFTER_SLEEP_MS = 2000  -- #52: our Sleep's Asleep lands ~0.2 s after it
 room.ROOM_OFF_DELAY_DEFAULT_S = 2   -- owner Q9 (2026-12-04, #19: 2 s, was 5)
 room.ROOM_OFF_DELAY_MAX_S = 300
+room.SLEEP_AFTER_AIRPLAY_DEFAULT_S = 20  -- #68, owner 2026-12-08
+room.SLEEP_AFTER_AIRPLAY_MAX_S = 300
+room.CAST_START_WINDOW_MS = 120000  -- #68: a video cast's playback (and its AirPlay bit) came ~17 s after its wake
+room.CAST_END_BURST_MS = 2000       -- #68: the end's own SupportedActions came within 0.6 s of it
+room.CAST_CHECK_DELAY_MS = 2000     -- #68: the AirPlay record changed 1 to 3 s after the box's events
+room.CAST_CHECK_TRIES = 3           -- #68: checks per burst while the answer may lag (2, 4, 6 s after it)
 room.ID_MAX = 2147483647
 
 room.EVENTS = {
@@ -207,6 +237,7 @@ local PROPERTY = {
 	["Room Off Delay (s)"] = "room_off_delay_s",
 	["Sleep At Room Off"] = "sleep_at_room_off",
 	["Wake On Room Select"] = "wake_on_room_select",
+	["Sleep After AirPlay (s)"] = "sleep_after_airplay_s",
 	["Room"] = "room_id",
 }
 
@@ -269,6 +300,7 @@ function room.new(opts)
 		room_off_delay_ms = room.ROOM_OFF_DELAY_DEFAULT_S * 1000,
 		sleep_at_room_off = true,
 		wake_on_room_select = true,
+		sleep_after_airplay_ms = room.SLEEP_AFTER_AIRPLAY_DEFAULT_S * 1000,
 		proxy_id = nil,
 		room_id = nil,
 	}
@@ -284,6 +316,8 @@ function room.new(opts)
 	self.published = {}        -- the variables as last set
 	self.actions_at = {}       -- times of automatic room commands (F2)
 	self.unknown_pushes = 0
+	self.cast = nil            -- #68: { phase = "woke" | "casting" | "ended", at, ended_at }
+	self.remote_at = nil       -- #68: the last PushSiriRemoteInfo
 	self:reset_room()
 	return self
 end
@@ -399,6 +433,16 @@ function R:on_settings(t)
 			self.log.warn("room: Room Off Delay %s refused (0 to %d s)", tostring(delay), room.ROOM_OFF_DELAY_MAX_S)
 		end
 	end
+	local after = given.sleep_after_airplay_s
+	if after ~= nil then
+		local s = num.within(after, 0, room.SLEEP_AFTER_AIRPLAY_MAX_S)
+		if s ~= nil then
+			cfg.sleep_after_airplay_ms = math.floor(s * 1000 + 0.5)
+		else
+			self.log.warn("room: Sleep After AirPlay %s refused (0 to %d s)", tostring(after),
+				room.SLEEP_AFTER_AIRPLAY_MAX_S)
+		end
+	end
 	local proxy = setting_id(given.proxy_id)
 	if proxy ~= nil and (proxy or nil) ~= cfg.proxy_id then
 		cfg.proxy_id = proxy or nil
@@ -413,6 +457,10 @@ function R:on_settings(t)
 	if not cfg.automation then
 		self:drop_pending("Room Automation is Off")
 		self.want_wake_until = nil
+	elseif cfg.sleep_after_airplay_ms <= 0 and self.cast then
+		if self:cast_clear() then
+			self:say("Dropped the Apple TV's sleep after AirPlay: Sleep After AirPlay is 0")
+		end
 	end
 end
 
@@ -423,6 +471,7 @@ function R:drop_pending(why)
 	if self:disarm("room_off") then dropped[#dropped + 1] = "the room off" end
 	if self:disarm("box_sleep") then dropped[#dropped + 1] = "the Apple TV's sleep" end
 	if self:end_early() then dropped[#dropped + 1] = "the check that the Apple TV woke" end
+	if self:cast_clear() then dropped[#dropped + 1] = "the Apple TV's sleep after AirPlay" end
 	if #dropped > 0 then
 		self:say("Dropped " .. table.concat(dropped, " and ") .. ": " .. why)
 	end
@@ -479,6 +528,9 @@ function R:lost()
 	local was = self.connected
 	self.connected, self.pending_origin = false, nil
 	self:set_power("unknown")
+	if self:cast_clear() then
+		self:say("Apple TV left as it is: the connection dropped before its sleep after AirPlay")
+	end
 	if was and self:disarm("hold") then
 		self:say("Room left off: the connection to the Apple TV dropped before the room was turned on")
 	end
@@ -492,6 +544,7 @@ end
 function R:reading(state, now)
 	self:set_power(state)
 	self.known = CLASS[state]
+	self:cast_clear()
 	self:disarm("hold")
 	self:end_early()
 	if self.known == "on" then
@@ -506,6 +559,7 @@ end
 
 -- The first reading after a reconnect (N10, L4).
 function R:reconnect_reading(state, now)
+	self:cast_clear()
 	local before = self.known
 	local class = CLASS[state]
 	if before == "on" and class == "off" then
@@ -553,7 +607,9 @@ function R:wake_guard(now)
 	if within(self.wake_sent_at, now, W) then
 		return "the Apple TV woke for Control4 (this driver woke it)", "control4"
 	end
-	if within(self.sleep_sent_at, now, W) then
+	if within(self.sleep_sent_at, now, W) and self.sleep_sent_at ~= self.cast_sleep_at then
+		-- (#68: not after this driver's sleep at the end of AirPlay: a wake then is a person's new cast
+		-- or remote, and no Control4 command follows that sleep but this driver's own Room Off.)
 		return "the Apple TV woke for Control4 (just after this driver put it to sleep)", "control4"
 	end
 	if within(self.atv_selected_at, now, W) then
@@ -597,6 +653,7 @@ end
 
 function R:awake(now)
 	self:fire(room.EVENTS.WOKE)
+	self:cast_wake(now)
 	self.wake_pending = false
 	self.want_wake_until = nil
 	local early = self.early
@@ -690,6 +747,7 @@ end
 
 function R:asleep(now, how)
 	self:fire(room.EVENTS.SLEPT)
+	self:cast_clear()
 	self.asleep_at, self.early_spent = now, false
 	self:end_early()
 	self.sleep_pending = false
@@ -914,6 +972,9 @@ function R:selected_atv(now)
 	if self:disarm("box_sleep") then
 		self:say("Apple TV left awake: the room selected it again")
 	end
+	if self.cast and self.cast.phase == "ended" and self:cast_clear() then
+		self:say("Apple TV left awake: the room selected it after AirPlay ended")
+	end
 	local cfg = self.cfg
 	if not (cfg.automation and cfg.wake_on_room_select) then return end
 	local box = self:box()
@@ -958,6 +1019,132 @@ function R:box_sleep_due()
 	self:send_box("sleep", "the room was turned off")
 end
 
+-- Sleep After AirPlay (#68) ------------------------------------------------------
+
+function R:cast_enabled()
+	return self.cfg.automation and self.cfg.proxy_id ~= nil and self.cfg.sleep_after_airplay_ms > 0
+end
+
+-- Ends the rule's state; true when a sleep after AirPlay was waiting.
+function R:cast_clear()
+	local waiting = self:disarm("cast_sleep")
+	self:disarm("cast_check")
+	self.cast = nil
+	return waiting
+end
+
+-- A pushed wake: a session that woke the box may follow.
+function R:cast_wake(now)
+	self:cast_clear()
+	if not self:cast_enabled() then return end
+	local _, cause = self:wake_guard(now)
+	if cause == "control4" then return end
+	if within(self.remote_at, now, room.C4_WAKE_WINDOW_MS) then
+		self.log.info("room: the Siri Remote woke the Apple TV: no sleep after AirPlay")
+		return
+	end
+	self.cast = { phase = "woke", at = now }
+	self:cast_ask()
+end
+
+-- A burst of box events: up to CAST_CHECK_TRIES checks, CAST_CHECK_DELAY_MS apart, until one
+-- answer changes the phase (the record lags the events by 1 to 3 s).
+function R:cast_ask()
+	local c = self.cast
+	if not c then return end
+	c.tries = room.CAST_CHECK_TRIES
+	if not self.slots.cast_check then
+		self:arm("cast_check", room.CAST_CHECK_DELAY_MS, R.cast_check_due)
+	end
+end
+
+-- An answer that changed nothing: the next try, if any is left.
+function R:cast_retry()
+	local c = self.cast
+	if not c or (c.tries or 0) <= 0 or self.slots.cast_check then return end
+	self:arm("cast_check", room.CAST_CHECK_DELAY_MS, R.cast_check_due)
+end
+
+function R:cast_check_due()
+	local c = self.cast
+	if c and self:box() == "on" then
+		c.tries = (c.tries or 1) - 1
+		self:act("check_airplay")
+	end
+end
+
+local CAST_EVENTS = { NowPlayingInfo = true, SupportedActions = true, _iMC = true, MediaControlStatus = true }
+
+function R:on_box_event(name)
+	if self.stopped then return end
+	local now = self:now()
+	if name == "PushSiriRemoteInfo" then
+		self.remote_at = now
+		local c = self.cast
+		if c and self:cast_clear() then
+			self:say("Apple TV left on: someone picked up its remote after AirPlay ended")
+		elseif c then
+			self.log.info("room: the Siri Remote is in use: no sleep after AirPlay")
+		end
+		return
+	end
+	local c = self.cast
+	if not c or not CAST_EVENTS[name] then return end
+	if c.phase == "woke" and not within(c.at, now, room.CAST_START_WINDOW_MS) then
+		self:cast_clear()
+		return
+	end
+	if c.phase == "ended" and within(c.ended_at, now, room.CAST_END_BURST_MS) then return end
+	self:cast_ask()
+end
+
+function R:on_airplay(state)
+	if self.stopped then return end
+	local c = self.cast
+	if not c then return end
+	if state ~= "session" and state ~= "none" then
+		self:cast_retry()
+		return
+	end
+	local now = self:now()
+	local wait = self.cfg.sleep_after_airplay_ms
+	if state == "session" then
+		if c.phase == "woke" then
+			if not within(c.at, now, room.CAST_START_WINDOW_MS) then
+				self:cast_clear()
+				return
+			end
+			c.phase = "casting"
+			self:say("AirPlay on the Apple TV it woke: it sleeps " .. seconds(wait) .. " after AirPlay ends")
+		elseif c.phase == "ended" then
+			self:disarm("cast_sleep")
+			c.phase = "casting"
+			self:say("Apple TV kept on: a new AirPlay session started")
+		else
+			self:cast_retry() -- still on: the record may not show an end yet
+		end
+	elseif c.phase == "woke" then
+		self:cast_retry()
+	elseif c.phase == "casting" then
+		c.phase, c.ended_at = "ended", now
+		self:arm("cast_sleep", wait, R.cast_sleep_due)
+		self:say("AirPlay ended: the Apple TV sleeps in " .. seconds(wait) .. " unless something starts on it")
+	elseif c.phase == "ended" then
+		self:cast_clear()
+		self:say("Apple TV kept on: something was opened on it after AirPlay ended")
+	end
+end
+
+function R:cast_sleep_due()
+	local c = self.cast
+	self:cast_clear()
+	if not c or c.phase ~= "ended" or not self:cast_enabled() then return end
+	if self:box() ~= "on" then return end
+	if self:send_box("sleep", "the AirPlay session that woke it ended") then
+		self.cast_sleep_at = self.sleep_sent_at
+	end
+end
+
 -- Lifecycle --------------------------------------------------------------------------
 
 function R:stop()
@@ -987,6 +1174,8 @@ function R:snapshot()
 		room_off_delay_s = self.cfg.room_off_delay_ms / 1000,
 		sleep_at_room_off = self.cfg.sleep_at_room_off,
 		wake_on_room_select = self.cfg.wake_on_room_select,
+		sleep_after_airplay_s = self.cfg.sleep_after_airplay_ms / 1000,
+		cast = self.cast and self.cast.phase or nil, -- #68: "woke", "casting", "ended"
 		proxy_id = self.cfg.proxy_id,
 		room_id = self.cfg.room_id,
 		pending = pending,
