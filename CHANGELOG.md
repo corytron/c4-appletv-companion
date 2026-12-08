@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.0 "Juliette", build 57 (2026-12-08)
+
 ### Fixed
 - The driver notices when the Apple TV keeps its connection but stops
   reporting its power, and recovers by itself: it asks the Apple TV for its
