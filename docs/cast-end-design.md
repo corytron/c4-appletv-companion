@@ -61,17 +61,27 @@ State kept by `atv/room.lua` (`cast` in the snapshot): nothing, `woke`,
    `casting`, "none" while `woke`) leads to the next try, so a record that
    lags the events is still read (review of #69).
 3. **Woke → casting** on "session". `woke` lasts `CAST_START_WINDOW_MS`
-   (120 s) from the wake: every box event inside it asks a check (a video
-   cast sets the bit only at playback, ~17 s after the wake). Past it, or
-   on a `PushSiriRemoteInfo`, it ends with nothing done.
+   (60 s) from the wake: every box event inside it asks a check (a video
+   cast sets the bit only at playback, ~17 s after the connect that woke
+   the box, ~12 s after the Awake). Past it, or on a `PushSiriRemoteInfo`,
+   it ends with nothing done. It also ends, with nothing done, when a
+   "none" answers events none of which were media (`NowPlayingInfo`,
+   `_iMC`, `MediaControlStatus`) in the last `CAST_END_MEDIA_MS` (10 s):
+   every captured AirPlay start came with `NowPlayingInfo`, so only
+   `SupportedActions` is an app opened; and when a person changes the
+   room (roomsim, §7).
 4. **Casting**: each box event (`NowPlayingInfo`, `SupportedActions`,
    `_iMC`, `MediaControlStatus`) asks a check. "none" → `ended` and the wait
-   is armed: `Sleep After AirPlay (s)`.
+   is armed: `Sleep After AirPlay (s)`. Unless events came since the
+   session was seen and none of them media in the last 10 s: that is an
+   end the driver missed (the record answered late or not at all) and then
+   an app opened, so the state is cleared and the box stays on (roomsim).
 5. **Ended**: events within `END_BURST_MS` (2 s) of the end are the end's
-   own. A later event asks a check: "session" → `casting` again, the wait
-   dropped (a new cast); "none" → the wait dropped and the state cleared:
-   someone opened something on the Apple TV. A `PushSiriRemoteInfo` does
-   the same.
+   own. A later event holds the wait and asks a check: "session" on any
+   try of its round → `casting` again, the wait dropped (a new cast);
+   "none" on the round's last try → the state cleared: someone opened
+   something on the Apple TV (a new session's record can lag its events
+   past the first try, roomsim). A `PushSiriRemoteInfo` does the same.
 6. **The wait ends**: if the box is still awake, Room Automation On and the
    state still `ended`, the box is put to sleep (`send_box("sleep")`: the
    event "Put Apple TV To Sleep", Last Action "Put the Apple TV to sleep:
@@ -95,7 +105,7 @@ toward the room-command cap (EC4 F2), and it is never repeated
 | Second cast within the wait | "session" → `casting`; the wait dropped |
 | App opened or played after the end | "none" after the end burst → cleared, the box stays on |
 | Remote picked up after the end (home screen only) | not visible (§2); the box sleeps after the wait. The room comes back with the remote or Control4 as after any sleep |
-| Remote wake, then a cast within 120 s | `PushSiriRemoteInfo` before the wake: no `woke`. On a box that does not send it, the session counts as one that woke it |
+| Remote wake, then a cast within 60 s | `PushSiriRemoteInfo` before the wake: no `woke`. On a box that does not send it, the session counts as one that woke it |
 | Control4 woke the box (room select) | `wake_cause` "control4": no `woke` |
 | Room on another source when the wait ends | the box sleeps; the sleep rule leaves the room alone |
 | The AirPlay question gets no answer | nothing changes; the next event asks again |
@@ -104,6 +114,10 @@ toward the room-command cap (EC4 F2), and it is never repeated
 | Driver restarted during a session | the first reading is a baseline: no `woke`, nothing at the end |
 | A new cast or the remote within 20 s of this rule's own sleep | a person's wake: `wake_guard` does not count this rule's sleep as Control4's (it does for a sleep after a Room Off), so the room comes on and a new session is followed (review of #69) |
 | The room selects the Apple TV during the wait | the wait is dropped: someone wants the Apple TV (review of #69) |
+| An app opened while a video cast still connects | `woke` ends on the app's "none": the person is using the box, nothing at the end (roomsim) |
+| A person changes the room before any AirPlay shows | `woke` ends: nothing at the end (roomsim) |
+| The end missed (no answer), then an app opened | no media event lately: cleared, the box stays on (roomsim) |
+| An app opened less than a check before a cast | one answer covers both: the cast counts as the one that woke the box (roomsim's `ap_open_then_cast`, accepted) |
 
 ## 5. Settings, events, documentation
 

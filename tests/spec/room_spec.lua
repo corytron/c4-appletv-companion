@@ -1384,20 +1384,26 @@ describe("atv.room", function()
 			ended(h)
 			h.advance(room.CAST_END_BURST_MS + 3000)
 			h.r:on_box_event("SupportedActions")
-			h.advance(CHECK)
-			h.r:on_airplay("none")
+			for _ = 1, room.CAST_CHECK_TRIES do -- decided on the round's last try
+				h.advance(CHECK)
+				h.r:on_airplay("none")
+			end
 			says(h, "Apple TV kept on: something was opened on it after AirPlay ended")
 			assert.is_nil(h.r:snapshot().cast)
 			h.advance(WAIT * 3)
 			assert.same({}, h.calls)
 		end)
 
-		it("the end's own burst within CAST_END_BURST_MS asks nothing", function()
+		it("the end's own burst (events up to 0.6 s after it, before its answer) asks nothing more", function()
 			local h = casting()
-			ended(h)
+			h.r:on_box_event("_iMC")
+			h.advance(600)
 			h.r:on_box_event("SupportedActions")
-			h.advance(room.CAST_END_BURST_MS - 1)
-			h.r:on_box_event("SupportedActions")
+			h.advance(CHECK - 600)
+			assert.equal(1, h.checks)
+			h.r:on_airplay("none")
+			assert.equal("ended", h.r:snapshot().cast)
+			h.r:on_box_event("SupportedActions") -- a straggler with the answer: still the end's burst
 			h.advance(WAIT)
 			assert.same({ "sleep_box" }, h.calls)
 		end)
@@ -1555,6 +1561,167 @@ describe("atv.room", function()
 			says(h, "Apple TV left awake: the room selected it after AirPlay ended")
 			h.advance(WAIT * 2)
 			assert.same({}, h.calls)
+		end)
+
+		it("roomsim: a session that ended before the wake was reported: the round's next try sees it", function()
+			local h = ready()
+			h.power("awake")
+			h.advance(CHECK)
+			h.r:on_airplay("session") -- the record lags the end that came before the Awake
+			h.advance(CHECK)
+			assert.equal(2, h.checks)
+			h.r:on_airplay("none")
+			assert.equal("ended", h.r:snapshot().cast)
+		end)
+
+		it("roomsim: a session that ends within the first check's 2 s is still seen to end", function()
+			local h = ready()
+			h.power("awake") -- the desktop's wake; the check is armed
+			h.advance(1500)
+			h.r:on_box_event("NowPlayingInfo") -- the session already ended: folded into the armed check
+			h.advance(CHECK - 1500)
+			h.r:on_airplay("session") -- the record still shows it
+			assert.equal("casting", h.r:snapshot().cast)
+			h.advance(CHECK)
+			assert.equal(2, h.checks, "asked again for the folded burst")
+			h.r:on_airplay("none")
+			assert.equal("ended", h.r:snapshot().cast)
+		end)
+
+		it("roomsim: an event late in the wait holds the sleep until its check answers", function()
+			local h = casting()
+			ended(h)
+			h.advance(WAIT - 500)
+			h.r:on_box_event("SupportedActions") -- an app opened 0.5 s before the sleep was due
+			h.advance(1000)
+			assert.same({}, h.calls, "no sleep while its check is pending")
+			for _ = 1, room.CAST_CHECK_TRIES do
+				h.advance(CHECK)
+				h.r:on_airplay("none")
+				assert.same({}, h.calls)
+			end
+			says(h, "Apple TV kept on: something was opened on it after AirPlay ended")
+			h.advance(WAIT * 2)
+			assert.same({}, h.calls)
+		end)
+
+		it("roomsim: an event in the wait whose checks never get an answer keeps the box on", function()
+			local h = casting()
+			ended(h)
+			h.advance(5000)
+			h.r:on_box_event("SupportedActions")
+			for _ = 1, room.CAST_CHECK_TRIES do
+				h.advance(CHECK)
+				h.r:on_airplay(nil)
+			end
+			says(h, "the network did not say what")
+			h.advance(WAIT * 2)
+			assert.same({}, h.calls)
+		end)
+
+		it("roomsim: a new cast just after the end was seen is not taken for the end's burst", function()
+			local h = casting()
+			ended(h) -- the end's events at 0, its answer 2 s later
+			h.advance(500)
+			h.r:on_box_event("NowPlayingInfo") -- 2.5 s after the end's events: a new session
+			h.advance(CHECK)
+			h.r:on_airplay("session")
+			assert.equal("casting", h.r:snapshot().cast)
+		end)
+
+		it("roomsim: a new session whose record lags is seen on the round's later try", function()
+			local h = casting()
+			ended(h)
+			h.advance(1200)
+			h.r:on_box_event("NowPlayingInfo") -- the desktop extended again
+			h.advance(CHECK)
+			h.r:on_airplay("none") -- the record still shows the end
+			assert.equal("ended", h.r:snapshot().cast)
+			h.advance(CHECK)
+			h.r:on_airplay("session")
+			assert.equal("casting", h.r:snapshot().cast)
+			h.advance(WAIT * 2)
+			assert.same({}, h.calls)
+		end)
+
+		it("roomsim: an end missed when the network did not answer, then an app opened, keeps the box on", function()
+			local h = casting()
+			h.r:on_box_event("NowPlayingInfo") -- the end
+			for _ = 1, room.CAST_CHECK_TRIES do
+				h.advance(CHECK)
+				h.r:on_airplay(nil)
+			end
+			assert.equal("casting", h.r:snapshot().cast)
+			h.advance(10000)
+			h.r:on_box_event("SupportedActions") -- an app opened, 16 s later
+			h.advance(CHECK)
+			h.r:on_airplay("none")
+			says(h, "Apple TV kept on: AirPlay ended unseen and something was opened on it")
+			assert.is_nil(h.r:snapshot().cast)
+			h.advance(WAIT * 2)
+			assert.same({}, h.calls)
+		end)
+
+		it("roomsim: a late 'session' answer does not turn a later app open into the end", function()
+			local h = casting()
+			h.r:on_box_event("NowPlayingInfo") -- the end
+			h.advance(CHECK)
+			h.r:on_airplay("session") -- the record lags
+			h.advance(CHECK)
+			h.r:on_airplay("session")
+			h.advance(CHECK)
+			h.r:on_airplay(nil) -- the round runs out
+			h.advance(5000)
+			h.r:on_box_event("SupportedActions") -- an app opened, 11 s after the end
+			h.advance(CHECK)
+			h.r:on_airplay("none")
+			says(h, "Apple TV kept on: AirPlay ended unseen and something was opened on it")
+			h.advance(WAIT * 2)
+			assert.same({}, h.calls)
+		end)
+
+		it("roomsim: an app opened after a wake whose AirPlay was never seen ends the rule", function()
+			local h = ready()
+			h.power("awake")
+			for _ = 1, room.CAST_CHECK_TRIES do
+				h.advance(CHECK)
+				h.r:on_airplay("none")
+			end
+			assert.equal("woke", h.r:snapshot().cast)
+			h.advance(20000)
+			h.r:on_box_event("SupportedActions") -- an app opened
+			for _ = 1, room.CAST_CHECK_TRIES do
+				h.advance(CHECK)
+				h.r:on_airplay("none")
+			end
+			says(h, "Apple TV kept on: something was opened on it before any AirPlay")
+			assert.is_nil(h.r:snapshot().cast)
+		end)
+
+		it("roomsim: a video cast's playback after the wake still starts the rule", function()
+			local h = ready()
+			h.power("awake")
+			for _ = 1, room.CAST_CHECK_TRIES do
+				h.advance(CHECK)
+				h.r:on_airplay("none")
+			end
+			h.advance(10000)
+			h.r:on_box_event("NowPlayingInfo") -- playback starts
+			h.advance(CHECK)
+			h.r:on_airplay("none") -- the record lags
+			h.advance(CHECK)
+			h.r:on_airplay("session")
+			assert.equal("casting", h.r:snapshot().cast)
+		end)
+
+		it("roomsim: a person's room change before any AirPlay ends the rule", function()
+			local h = ready()
+			h.power("awake")
+			h.room(PROXY) -- the driver's own selection on the wake
+			h.advance(CHECK)
+			h.r:on_airplay("none")
+			h.room(OTHER)
+			assert.is_nil(h.r:snapshot().cast)
 		end)
 
 		it("a room on another source: the box sleeps, the room is left alone", function()
