@@ -170,9 +170,10 @@ room.ROOM_OFF_QUIET_MS = 20000   -- EC4 C4: no wake turns the room on this soon 
 room.CONNECT_QUIET_MS = 20000    -- ECA G4
 room.VERIFY_MS = 5000            -- EC4 §2.3; the room followed within ~40 ms on the house (K2, K3)
 room.SLEEP_GUARD_MS = 5000       -- EC4 C1: after a Room Off, before the box is put to sleep (owner, 2026-12-04: 5 s)
-room.CAP_ACTIONS = 4             -- EC4 F2
-room.CAP_WINDOW_MS = 600000
-room.CAP_PAUSE_MS = 1800000
+room.CAP_ACTIONS = 6             -- EC4 F2; owner 2026-12-08 (#52): 6 in 2 min, then 10 min (was 4 in 10, then 30)
+room.CAP_WINDOW_MS = 120000
+room.CAP_PAUSE_MS = 600000
+room.WANT_WAKE_AFTER_SLEEP_MS = 2000  -- #52: our Sleep's Asleep lands ~0.2 s after it
 room.ROOM_OFF_DELAY_DEFAULT_S = 2   -- owner Q9 (2026-12-04, #19: 2 s, was 5)
 room.ROOM_OFF_DELAY_MAX_S = 300
 room.ID_MAX = 2147483647
@@ -734,6 +735,21 @@ function R:room_off_due()
 	self:room_command("off", "room_off", "the Apple TV went to sleep")
 end
 
+-- #52: a state check after this driver's Wake found the box still asleep (the person slept it
+-- within the wake's ~5 s, or the Wake did not take). The room is on a sleeping Apple TV, the state
+-- a sleep's Room Off is for (S1): the same delay, the same checks.
+function R:wake_not_done()
+	local cfg = self.cfg
+	if not cfg.automation or self.known ~= "off" or not self:on_atv() then return end
+	if cfg.room_off_delay_ms <= 0 then
+		self:room_off_due()
+		return
+	end
+	self:arm("room_off", cfg.room_off_delay_ms, R.room_off_due)
+	self:say("The Apple TV did not wake: the room turns off in " .. seconds(cfg.room_off_delay_ms)
+		.. " unless it wakes")
+end
+
 -- Sends the wake the room asked for, if it is still wanted. true when sent.
 function R:wake_if_wanted(now)
 	if not self:wake_wanted(now) then
@@ -903,7 +919,7 @@ function R:selected_atv(now)
 		self:send_box("wake", "the room selected it")
 	elseif box == "on" then
 		if self.sleep_pending and within(self.sleep_sent_at, now, room.C4_WAKE_WINDOW_MS) then
-			self.want_wake_until = now + room.C4_WAKE_WINDOW_MS
+			self.want_wake_until = now + room.WANT_WAKE_AFTER_SLEEP_MS
 		end
 	else
 		self.want_wake_until = now + room.C4_WAKE_WINDOW_MS

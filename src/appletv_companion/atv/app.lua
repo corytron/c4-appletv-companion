@@ -586,6 +586,7 @@ function A:expect_wake(link)
 		end
 		self.log.info("the Apple TV reported no wake %d s after this driver woke it: asking its state",
 			math.floor(app.WAKE_CONFIRM_MS / 1000))
+		link.wake_check = true -- #52: an asleep answer means the Wake did not take
 		self:check(link, "wake unconfirmed")
 	end)
 end
@@ -1164,8 +1165,13 @@ function A:deliver(link, name, how)
 			self.log.debug("the Apple TV's state check gave no known state (%s)", tostring(name))
 			return
 		end
+		local after_wake = link.wake_check
+		link.wake_check = nil
 		if link.reading and class == link.class then
 			self.log.debug("the Apple TV's state check agrees: %s", name)
+			if after_wake and class == "off" and self.room then
+				self.room:wake_not_done()
+			end
 			return
 		end
 		self.log.warn("the Apple TV did not push its power state: a check found it %s (believed %s); taken as"

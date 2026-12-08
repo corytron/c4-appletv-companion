@@ -835,6 +835,22 @@ describe("atv.app", function()
 			assert.equal(12, hid[2]._c._hidC)
 		end)
 
+		it("#52: a Wake that did not take (the check finds the box asleep) turns the room off after Room Off Delay",
+			function()
+			local h = automated({ power = 1, hid_echo = false, power_pushes = false })
+			fake.set_variable(ROOM, 1000, tostring(PROXY)) -- the room selects the Apple TV (C2)
+			h.pump()
+			assert.equal(1, #h.box:requests("_hidC"), "the driver sent its Wake")
+			assert.equal(1, h.box.power, "the box stayed asleep")
+			local before = fetches(h)
+			h.wait(10000)
+			assert.equal(before + 1, fetches(h), "the #42 check asked the box")
+			assert.equal("ASLEEP", h.var("POWER_STATE"))
+			assert.same({}, h.sent("ROOM_OFF"))
+			h.wait(2000) -- Room Off Delay
+			assert.equal(1, #h.sent("ROOM_OFF"))
+		end)
+
 		it("asks nothing after a Wake whose awake push comes", function()
 			local h = automated({ power = 1, hid_echo = true })
 			fake.set_variable(ROOM, 1000, tostring(PROXY))
