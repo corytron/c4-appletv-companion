@@ -42,8 +42,7 @@ so they stay.
 | `tools/serve_install.py` | serves a dev or test build to the Windows session, and nothing else (section 7) |
 | `.github/workflows/ci.yml` | the four required jobs (section 4) |
 | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | releases and prereleases (section 5) |
-| `.github/workflows/drift.yml` | desired against observed (section 7.1) |
-| `.github/workflows/scorecard.yml`, `.github/workflows/code-scanning-triage.yml`, `tools/code_scanning_issue.py` | the supply-chain score and the code scanning issue (sections 4.5 and 4.6) |
+| `.github/workflows/code-scanning-triage.yml`, `tools/code_scanning_issue.py` | the supply-chain score and the code scanning issue (sections 4.5 and 4.6) |
 | `.github/workflows/labels.yml`, `tools/labels_sync.py`, `.github/workflows/dependabot-auto-merge.yml`, `.github/dependabot.yml` | labels and pinned-dependency updates (section 8) |
 | `ruff.toml`, `.gitleaks.toml`, `.github/actionlint.yaml` | Python lint settings, the private-data scan, linter settings |
 
@@ -392,7 +391,7 @@ the file to these rules:
 Changing the desired state is a pull request. The release exists first, so
 the order is: merge the code, cut the release, a pull request that sets
 `release`, `build` and `drivers` (and stamps `CHANGELOG.md` for a release),
-merge, the drift workflow opens the deploy issue, `deploy.py start`, the
+merge, `deploy.py start`, the
 Windows session installs, `deploy.py done`.
 
 ## 7. Observed state and the deploy tool: `tools/deploy.py`
@@ -471,8 +470,7 @@ attestation`); the repository from `gh repo view` or `--repo`. Exit codes:
   tag and build agree, or when the file says `release: none` and nothing is
   recorded ("in sync: no release installed yet"), 3 on drift, 1 on error.
 - `drift [--issue]`: `status` plus the online manifest check; `--issue`
-  keeps the deploy issue (section 7.1). `.github/workflows/drift.yml` runs
-  `python3 tools/deploy.py drift --issue`.
+  keeps the deploy issue (section 7.1). No workflow runs it any more (drift.yml was removed, #65); run it by hand.
 
 `done` and `record` also exit 3 when drift remains after them.
 
@@ -524,14 +522,7 @@ Closed issues are never reopened, edited or deleted. Adding the issue to
 the project board needs a user token, so the coordinator does it (`gh
 project item-add 5 --owner corytron --url <issue>`).
 
-`.github/workflows/drift.yml` runs on a push to `main` that changes
-`deploy/house.yaml`, on `deployment_status` (the statuses `deploy.py`
-posts), weekly (Monday 06:30 UTC) and on request, with `contents: read`,
-`issues: write` and `deployments: read`, always on `main`'s copy of the
-file, and `GH_TOKEN: ${{ github.token }}`. Exit 3 is the report the run
-exists to make, not a failure; exit 1 (an invalid file, GitHub unreachable,
-a release without a manifest, drivers that are not the release's) fails the
-run.
+Retired (#65, 2026-12-08): `.github/workflows/drift.yml` is gone, so nothing opens the deploy issue on its own; `deploy.py drift --issue` does it on request, and `done` closes it.
 
 ## 8. Repository policy
 
@@ -631,8 +622,7 @@ Corner cases decided:
 3. The Release workflow cuts `v1.0`
    ([`release-checklist.md`](release-checklist.md)).
 4. A pull request sets `deploy/house.yaml` to `release: v1.0`, `build:` its
-   build, `drivers:` its packages, and stamps `CHANGELOG.md`; on its merge
-   the drift workflow opens `Deploy v1.0 (build N) to the house`.
+   build, `drivers:` its packages, and stamps `CHANGELOG.md`; on its merge it is ready to install.
 5. `deploy.py start`, the brief to the Windows session, which installs and
    reads back; `deploy.py done --devices N` closes the issue, the
    environment page lists the deployment, and `deploy.py status` exits 0.
