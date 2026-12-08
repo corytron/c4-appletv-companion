@@ -375,6 +375,7 @@ describe("atv.companion", function()
 			assert.is_nil(rec.ended)
 			-- a probe answer with the same state is not reported again
 			assert.equal(2, #rec.power)
+			assert.equal(3, count(box, "_interest"))
 		end)
 
 		it("closes as stalled after two unanswered probes", function()
@@ -436,12 +437,153 @@ describe("atv.companion", function()
 			assert.equal(0, sched.armed())
 		end)
 
-		it("reports a probe answer that shows another state (a missed push)", function()
+		it("reports a probe answer that shows another state (a missed push) and registers again (#42)", function()
 			local _, box, sched, rec = connect()
+			assert.equal(3, count(box, "_interest"))
+			sched.advance(15000)
+			box:flush()
+			assert.equal(3, count(box, "_interest"), "an answer that agrees registers nothing")
 			box.power = 2 -- changed without a push
 			sched.advance(15000)
 			box:flush()
 			assert.same({ "screensaver", 2, "probe" }, last_power(rec))
+			assert.equal(5, count(box, "_interest"))
+		end)
+	end)
+
+	describe("state check (#42)", function()
+		local function interests(box)
+			local out = {}
+			for _, m in ipairs(box:requests("_interest")) do
+				out[#out + 1] = (m._c._regEvents and "+" or "-") .. (m._c._regEvents or m._c._deregEvents)[1]
+			end
+			return out
+		end
+
+		it("reports the answer as how = check even when it agrees, and registers for power again", function()
+			local c, box, sched, rec = connect()
+			local got = {}
+			assert.is_true(c:check("a test", function(name, err)
+				got[#got + 1] = { name, err }
+			end))
+			box:flush()
+			assert.same({ "awake", 3, "check" }, last_power(rec), "delivered although nothing changed")
+			assert.same({ { "awake" } }, got)
+			assert.same({ "+_iMC", "+SystemStatus", "+TVSystemStatus", "+SystemStatus", "+TVSystemStatus" },
+				interests(box))
+			-- The box fell asleep without a push: the next check says so, and liveness stops (T8).
+			box.power = 1
+			sched.advance(10000)
+			c:check("again")
+			box:flush()
+			assert.same({ "asleep", 1, "check" }, last_power(rec))
+			assert.equal("asleep", c.power)
+			assert.equal(1, sched.armed(), "the check's 10 s only; no liveness tick while asleep")
+			-- Registered once each for the clean disconnect, however often sent.
+			c:close()
+			local out = interests(box)
+			assert.same({ "-_iMC", "-SystemStatus", "-TVSystemStatus" }, { out[8], out[9], out[10] })
+			assert.equal(10, #out)
+			assert.is_nil(rec.ended.detail)
+		end)
+
+		it("ends the session as stalled when the box does not answer within 5 s", function()
+			local c, box, sched, rec, wire = connect({ box = { power = 1 } })
+			local got
+			box:stall()
+			c:check("wake unconfirmed", function(name, err)
+				got = { name, err }
+			end)
+			sched.advance(4999)
+			assert.is_nil(rec.ended)
+			sched.advance(1)
+			assert.same({ nil, "timeout" }, got)
+			assert.same({ reason = "stalled", detail = "check", info = { reason = "wake unconfirmed" } }, rec.ended)
+			assert.same({ false }, wire.closes)
+			assert.equal(0, sched.armed())
+			assert.equal(3, count(box, "_interest"), "nothing registered without an answer")
+		end)
+
+		it("stays up and registers again when the box answers with an error (newer tvOS)", function()
+			local c, box, sched, rec = connect({ box = { fetch = "error", push_on_connect = false } })
+			local got
+			c:check("activity while asleep", function(name, err)
+				got = { name, err }
+			end)
+			box:flush()
+			assert.same({ nil, "No request handler" }, got)
+			assert.same({}, rec.power)
+			assert.equal(5, count(box, "_interest"))
+			for _ = 1, 4 do
+				sched.advance(15000)
+				box:flush()
+			end
+			assert.is_nil(rec.ended)
+		end)
+
+		it("ends nothing on a connection whose FetchAttentionState never answered (N1); registers at once",
+			function()
+			local c, box, sched, rec = connect({ box = { fetch = "silent" } })
+			sched.advance(5000)
+			box:flush()
+			assert.is_false(rec.ready.probing)
+			local got
+			c:check("activity while asleep", function(name, err)
+				got = { name, err }
+			end)
+			assert.equal(5, count(box, "_interest"), "without waiting for an answer that never comes")
+			sched.advance(5000)
+			assert.same({ nil, "timeout" }, got)
+			assert.is_nil(rec.ended)
+			assert.equal("ready", c.state)
+		end)
+
+		it("runs one check at a time and one per 10 s; a push drops a waiting one", function()
+			local c, box, sched = connect({ box = { power = 1 } })
+			local got = {}
+			local function cb(tag)
+				return function(name, err)
+					got[#got + 1] = { tag, name, err }
+				end
+			end
+			c:check("a", cb("a"))
+			c:check("b", cb("b")) -- joins the one out
+			assert.equal(2, count(box, "FetchAttentionState"))
+			box:flush()
+			assert.same({ { "a", "asleep" }, { "b", "asleep" } }, got)
+			assert.is_true(c:check("c", cb("c"))) -- within 10 s: waits
+			c:check("d", cb("d"))
+			box:flush()
+			assert.equal(2, count(box, "FetchAttentionState"))
+			sched.advance(9999)
+			assert.equal(2, count(box, "FetchAttentionState"))
+			sched.advance(1)
+			assert.equal(3, count(box, "FetchAttentionState"), "the waiting ones go together at the end of the 10 s")
+			box:flush()
+			assert.same({ "c", "asleep" }, got[3])
+			assert.same({ "d", "asleep" }, got[4])
+			c:check("e", cb("e"))
+			box:push_power(3)
+			box:flush()
+			assert.same({ "e", nil, "pushed" }, got[5])
+			sched.advance(10000)
+			box:flush()
+			assert.equal(3, count(box, "FetchAttentionState"), "the pushes flow: not asked")
+		end)
+
+		it("is refused before the session is up, and a waiting check hears closed at the end", function()
+			local c = connect({ no_start = true })
+			assert.same({ nil, "not connected" }, { c:check("x") })
+			local c2, box = connect()
+			c2:check("first")
+			box:flush()
+			local got
+			c2:check("waiting", function(name, err)
+				got = { name, err }
+			end)
+			c2:close()
+			assert.same({ nil, "closed" }, got)
+			assert.same({ nil, "not connected" }, { c2:check("x") })
 		end)
 	end)
 

@@ -56,7 +56,7 @@ code { font-family: Consolas, "Courier New", monospace; font-size: 13px; backgro
 
 <h3>What it does</h3>
 <ul>
-<li><b>Knows the Apple TV's real power state</b>: asleep or awake, with the screensaver counted as awake, pushed by the Apple TV as it changes, not polled. While the Apple TV is awake the driver checks every 15 seconds that the connection is alive; while it sleeps the driver sends it nothing.</li>
+<li><b>Knows the Apple TV's real power state</b>: asleep or awake, with the screensaver counted as awake, pushed by the Apple TV as it changes, not polled. While the Apple TV is awake the driver checks every 15 seconds that the connection is alive; while it sleeps the driver sends it nothing on a timer (section 5).</li>
 <li><b>Turns the room on when the Apple TV wakes</b>, with the Apple TV as its video source, if the room is off: right after the button, at the first sign of the wake, without waiting the 4 seconds the Apple TV takes to report it. A room watching something else is left alone, unless you allow the switch (section 4).</li>
 <li><b>Turns the room off when the Apple TV goes to sleep</b>, 2 seconds later by default, if the Apple TV is still the room's source.</li>
 <li><b>Puts the Apple TV to sleep when the room is turned off</b> in Control4, 5 seconds later, unless the room selects the Apple TV again by then.</li>
@@ -154,7 +154,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <tr><td>A wake after the room selected the Apple TV, or after this driver's Wake or Sleep, is Control4's</td><td>20 seconds</td><td>fixed</td></tr>
 <tr><td>A room command is checked</td><td>within 5 seconds</td><td>fixed</td></tr>
 <tr><td>The pause after too many automatic room changes</td><td>30 minutes, after 4 in 10 minutes</td><td>fixed</td></tr>
-<tr><td>The connection check while the Apple TV is awake</td><td>every 15 seconds; nothing while asleep</td><td>fixed</td></tr>
+<tr><td>The connection check while the Apple TV is awake</td><td>every 15 seconds; nothing on a timer while asleep</td><td>fixed</td></tr>
 <tr><td>Reconnecting after a drop</td><td>15 seconds at first, then a random wait that grows to at most 5 minutes</td><td>fixed</td></tr>
 <tr><td>Waiting for the PIN</td><td>5 minutes</td><td>fixed</td></tr>
 </table>
@@ -167,6 +167,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <ul>
 <li><b>Each connection starts with a question to the network.</b> The driver listens 3 seconds for the Apple TVs' answers, picks the paired one by its identity (never by its name or address), connects to the address and port it announces, proves the pairing both ways, and asks the Apple TV to report its power. The address and port are kept as a cache.</li>
 <li><b>The connection stays up through the Apple TV's sleep</b>, and connecting to a sleeping Apple TV does not wake it. While the Apple TV is awake the driver asks for its state every 15 seconds; two missed answers end the connection, and the driver connects again.</li>
+<li><b>When the Apple TV stops reporting its power.</b> An Apple TV can keep the connection and its other messages but stop reporting its sleeps and wakes. The driver notices by itself: when no wake is reported 10 seconds after the driver woke the Apple TV, or when the Apple TV sends anything while the driver believes it asleep and reports no power, the driver asks for its state once and asks it again to report its power. A state that differs from what the driver believed is acted on as if the Apple TV had reported it; an Apple TV that does not answer within 5 seconds is reconnected at once. Nothing is sent on a timer while it sleeps.</li>
 <li><b>Deep sleep.</b> When another Apple device answers for an Apple TV in deep sleep (a sleep proxy, which announces it without a port), the driver does not connect, since any connection would wake it: it waits and asks again.</li>
 <li><b>When the Apple TV does not answer the question</b> (a network that drops multicast), the driver tries the <b>Address</b> property, an IP address or host name, optionally with <code>:port</code> (<code>10.0.2.180</code>, or <code>10.0.2.180:49153</code>); when it is empty, the last address the Apple TV announced. The pairing proves which Apple TV answers there, so a wrong address connects to nothing: another Apple TV is refused. With <b>Address</b> in use, give the Apple TV a fixed address (a DHCP reservation).</li>
 <li><b>Reconnecting.</b> After a drop or a failed attempt the driver tries again, 15 seconds apart at first, then after a random wait that grows to at most 5 minutes. A connection that held at least 30 seconds starts that count again. It tries at once when the room selects the Apple TV, when <b>Address</b> changes, and on <b>Reconnect Now</b>.</li>
@@ -308,7 +309,7 @@ Switch them off only once this driver runs: until then the Menu tap is what wake
 <ul>
 <li><b>Local network only.</b> The driver talks to the Apple TV over your own network: an mDNS question to the multicast address 224.0.0.251 (UDP port 5353), and one encrypted TCP connection to the Apple TV's Companion port. Nothing goes to the internet, to Apple or to any cloud service, not even as a fallback; there is no Apple account and no Home app setup.</li>
 <li><b>What it reads</b> from the Apple TV: its name, model, address and identity from its announcements, and its power state. Nothing about what plays.</li>
-<li><b>What it sends</b> to the Apple TV: a request for its state every 15 seconds while it is awake, Sleep and Wake. No navigation, no apps.</li>
+<li><b>What it sends</b> to the Apple TV: a request for its state every 15 seconds while it is awake and when it seems to have stopped reporting its power (section 5), Sleep and Wake. No navigation, no apps.</li>
 <li><b>The pairing keys</b> are made at pairing and kept in the driver's encrypted storage on the controller, with the Apple TV's identity and last address. They are never shown in a property or in <b>Last Action</b>, and never written to the Lua output. <b>Forget Pairing</b> deletes them.</li>
 <li><b>On the Apple TV</b> the pairing shows as <b>Control4 Companion</b> (Settings &#9656; Remotes and Devices); removing it there ends the driver's access (section 5, "Refused pairing").</li>
 </ul>

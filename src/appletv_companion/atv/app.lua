@@ -49,6 +49,23 @@
 --      room decides what it means (atv/room.lua: not within 2 s of the
 --      sleep, whose own burst follows its Asleep within ~15 ms); the
 --      session's power state is not changed by it.
+--   3b. Self-healing (#42: a box kept its session and its other events but
+--      stopped pushing its power for hours; event-driven, nothing asks on a
+--      timer while the box sleeps): the driver asks the box its state
+--      (companion's check, which also registers for the power events again)
+--      when (a) WAKE_CONFIRM_MS (10 s) after this driver's Wake no awake
+--      reading came, or (b) the box sends any other event while the driver
+--      believes it asleep (or does not know), after a grace with no power
+--      push: ACTIVITY_GRACE_MS (1.5 s), or EARLY_WAKE_GRACE_MS (6 s) for
+--      app.EARLY_WAKE_EVENTS, whose Awake follows them by ~4 s (#19), so a
+--      box that pushes is not asked at every wake. An event within
+--      ACTIVITY_GRACE_MS of a power push asks nothing (a sleep's own burst
+--      follows its Asleep within ~15 ms). A check's state that differs from
+--      the belief goes to the room exactly as a push of it would ("push",
+--      or the connection's first reading when none was known) and the log
+--      says the push was missing; an equal one does nothing. A check left
+--      unanswered ends the session as "stalled", and the next attempt goes
+--      at once, without back-off, once until a connection holds FLAP_MS.
 --   4. Any end or failure schedules the next attempt after
 --      min(300, max(15, random(0, 2^n - 1))) seconds, n the failed attempts in
 --      a row: Home Assistant's back-off (HA-CODE _connect_loop), never faster
@@ -118,6 +135,10 @@ app.FLAP_MS = 30000             -- G7: a connection shorter than this counts as 
 -- Events the box pushes ahead of its Awake (#19; hardware T6: SupportedActions
 -- and TopShelfItems at a remote wake).
 app.EARLY_WAKE_EVENTS = { SupportedActions = true, TopShelfItems = true }
+-- #42 (3b above): when the driver asks the box its state.
+app.WAKE_CONFIRM_MS = 10000     -- our Wake's Awake is pushed ~5.2 s after it (room.lua C4_WAKE_WINDOW_MS)
+app.ACTIVITY_GRACE_MS = 1500    -- an event with no power push this close asks the box
+app.EARLY_WAKE_GRACE_MS = 6000  -- an early sign's Awake comes 3.8 to 4.0 s after it (#19)
 app.REJECTS_MAX = 3             -- B4, B6
 app.PIN_WAIT_MS = 300000        -- a pairing waits this long for the PIN
 app.DISCOVERY_MS = 3000         -- the mDNS answer window (research 1.4)
@@ -550,6 +571,49 @@ function A:box_command(kind)
 	if err then
 		error(err)
 	end
+	if kind == "wake" then
+		self:expect_wake(link)
+	end
+end
+
+-- #42 (a): no awake reading WAKE_CONFIRM_MS after our Wake: ask the box.
+function A:expect_wake(link)
+	self:cancel(link.wake_timer)
+	link.wake_timer = self:after(app.WAKE_CONFIRM_MS, function()
+		link.wake_timer = nil
+		if self.link ~= link or link.class == "on" then
+			return
+		end
+		self.log.info("the Apple TV reported no wake %d s after this driver woke it: asking its state",
+			math.floor(app.WAKE_CONFIRM_MS / 1000))
+		self:check(link, "wake unconfirmed")
+	end)
+end
+
+-- Ask the box its state (companion's check); what it answers comes through
+-- on_power as how = "check" (deliver).
+function A:check(link, reason)
+	local s = link.session
+	if not (s and type(s.check) == "function") then
+		return
+	end
+	local ok, why = s:check(reason, function(_, err)
+		if err ~= nil and err ~= "closed" and err ~= "pushed" then
+			self.log.info("the Apple TV's state check (%s) got no state: %s", reason, tostring(err))
+		end
+	end)
+	if not ok then
+		self.log.debug("no state check (%s): %s", reason, tostring(why))
+	end
+end
+
+function A:clear_link_timers(link)
+	self:cancel(link.wake_timer)
+	link.wake_timer = nil
+	if link.activity then
+		self:cancel(link.activity.timer)
+		link.activity = nil
+	end
 end
 
 function A:settings()
@@ -875,6 +939,7 @@ function A:drop_link()
 	local link = self.link
 	self.link = nil
 	if link then
+		self:clear_link_timers(link)
 		if link.session then
 			pcall(link.session.close, link.session)
 		elseif link.t then
@@ -1015,15 +1080,51 @@ function A:start_session(link, t)
 end
 
 -- Any other event the box pushes: logged; an early sign of a wake goes to the
--- room only while this connection's last reading shows the box asleep (#19).
+-- room only while this connection's last reading shows the box asleep (#19);
+-- any event while the box is not known awake may ask its state (#42 (b)).
 function A:box_event(link, name)
 	self.log.debug("Apple TV event %s", tostring(name))
-	if self.link ~= link or not (link.ready and link.reading) or link.class ~= "off" then
+	if self.link ~= link or not link.ready then
 		return
 	end
-	if app.EARLY_WAKE_EVENTS[name] then
+	if link.reading and link.class == "off" and app.EARLY_WAKE_EVENTS[name] then
 		self.room:on_power("awake", "early")
 	end
+	if self.link == link and link.class ~= "on" then
+		self:activity(link, name)
+	end
+end
+
+-- #42 (b): an event while the box shows asleep or unknown asks its state
+-- after a grace, unless a power push comes meanwhile (deliver drops the
+-- timer) or came just before it (the pushes flow: a sleep's own burst).
+function A:activity(link, name)
+	local now = self:now()
+	if link.push_at and now - link.push_at < app.ACTIVITY_GRACE_MS then
+		return
+	end
+	local grace = app.EARLY_WAKE_EVENTS[name] and app.EARLY_WAKE_GRACE_MS or app.ACTIVITY_GRACE_MS
+	local pending = link.activity
+	if pending then
+		if pending.due <= now + grace then
+			return
+		end
+		self:cancel(pending.timer)
+	end
+	local entry = { due = now + grace }
+	entry.timer = self:after(grace, function()
+		if link.activity ~= entry then
+			return
+		end
+		link.activity = nil
+		if self.link ~= link or link.class == "on" then
+			return
+		end
+		self.log.info("the Apple TV sent %s while it shows %s and pushed no power state: asking its state",
+			tostring(name), link.class == "off" and "asleep" or "no known state")
+		self:check(link, "activity while asleep")
+	end)
+	link.activity = entry
 end
 
 -- Readings that come before the connect sequence is done (the box pushes its
@@ -1042,8 +1143,35 @@ function A:power(link, name, how)
 	self:deliver(link, name, how)
 end
 
+local BELIEF = { on = "awake", off = "asleep" }
+
 function A:deliver(link, name, how)
 	local class = CLASS[name]
+	-- #42: any reading ends the wait for one; an awake one confirms a Wake.
+	if link.activity then
+		self:cancel(link.activity.timer)
+		link.activity = nil
+	end
+	if how == "push" then
+		link.push_at = self:now()
+	end
+	if class == "on" and link.wake_timer then
+		self:cancel(link.wake_timer)
+		link.wake_timer = nil
+	end
+	if how == "check" then
+		if not class then
+			self.log.debug("the Apple TV's state check gave no known state (%s)", tostring(name))
+			return
+		end
+		if link.reading and class == link.class then
+			self.log.debug("the Apple TV's state check agrees: %s", name)
+			return
+		end
+		self.log.warn("the Apple TV did not push its power state: a check found it %s (believed %s); taken as"
+			.. " its push", name, BELIEF[link.class] or "unknown")
+		how = "push"
+	end
 	local origin
 	if not link.reading then
 		origin = link.origin
@@ -1098,6 +1226,7 @@ function A:ended(link, reason, detail)
 		return
 	end
 	self.link = nil
+	self:clear_link_timers(link)
 	local was_ready = link.ready
 	self.room:on_power(nil, "lost")
 	if self.connected then
@@ -1105,11 +1234,14 @@ function A:ended(link, reason, detail)
 		self:set_var("CONNECTED", "0")
 	end
 	local why
+	local by_check = reason == "stalled" and detail == "check"
 	if reason == "disconnected" then
 		why = CLOSE_REASONS[detail] or "the connection ended"
 	elseif reason == "timeout" or reason == "refused" then
 		why = string.format("the Apple TV %s %s", reason == "timeout" and "did not answer" or "refused",
 			tostring(detail))
+	elseif by_check then
+		why = "the Apple TV did not answer a check of its state"
 	else
 		why = END_REASONS[reason] or tostring(reason)
 	end
@@ -1118,10 +1250,17 @@ function A:ended(link, reason, detail)
 		self:last_action("Connection to the Apple TV lost: " .. why)
 		if self:now() - (link.ready_at or 0) >= app.FLAP_MS then
 			self.failures = 0
+			self.quick_used = nil
 		end
 	end
 	if reason == "verify_failed" then
 		return self:rejected(link, detail)
+	end
+	if by_check and not self.quick_used and not (self.stopped or self.halted or self.pairing) then
+		-- #42: a session that answers nothing is replaced at once, once.
+		self.quick_used = true
+		self.log.info("reconnecting to the Apple TV at once: it did not answer a check of its state")
+		return self:connect()
 	end
 	self:retry(why)
 end
@@ -1422,7 +1561,7 @@ function A:reconnect_now()
 	end
 	self:drop_link()
 	self.halted = self.halted == "crypto" and "crypto" or nil
-	self.failures, self.rejects = 0, 0
+	self.failures, self.rejects, self.quick_used = 0, 0, nil
 	self:last_action("Reconnecting to the Apple TV (Reconnect Now)")
 	self:connect()
 end
