@@ -176,6 +176,10 @@ follow them, and each says where its numbers are cited.
   never move, built from `main` like every release, their notes, the house
   on a prerelease, the Beta feedback form, and a 1.0 beta before 1.0,
   installed beside the stock Apple TV driver with a way back to it alone.
+- [`gpu-checks.md`](gpu-checks.md) (current): the maintainer's optional
+  GPU checks (`gpu-roomsim`, `gpu-oracle`, `gpu-fuzz`, `gpu-icons`), which
+  skip and pass without his GPU toolkit, CI included; the ChaCha20-Poly1305
+  oracle whose committed vectors `lua-test` runs on the CPU.
 
 ## Reviews
 
