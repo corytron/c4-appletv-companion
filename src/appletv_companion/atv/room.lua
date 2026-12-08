@@ -739,6 +739,8 @@ end
 -- within the wake's ~5 s, or the Wake did not take). The room is on a sleeping Apple TV, the state
 -- a sleep's Room Off is for (S1): the same delay, the same checks.
 function R:wake_not_done()
+	-- Our Wake is over, taken or not: a select from now on may send another (#57).
+	self.wake_pending = false
 	local cfg = self.cfg
 	if not cfg.automation or self.known ~= "off" or not self:on_atv() then return end
 	if cfg.room_off_delay_ms <= 0 then

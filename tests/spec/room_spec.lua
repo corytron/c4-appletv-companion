@@ -1121,6 +1121,20 @@ describe("atv.room", function()
 			assert.same({ "room_off" }, h.calls)
 		end)
 
+		it("#57: a select after it sends a new Wake, even within C4_WAKE_WINDOW_MS of the first", function()
+			local h = ready({ box = "asleep", room = 0 })
+			h.room(PROXY) -- the room selects the Apple TV: our Wake
+			assert.same({ "wake_box" }, h.calls)
+			h.advance(10000)
+			h.r:wake_not_done() -- the check found it still asleep
+			h.advance(DELAY)
+			assert.same({ "wake_box", "room_off" }, h.calls)
+			h.room(0)
+			h.advance(1000)
+			h.room(PROXY) -- selected again, 13 s after the first Wake
+			assert.same({ "wake_box", "room_off", "wake_box" }, h.calls)
+		end)
+
 		it("a wake inside the delay keeps the room on", function()
 			local h = ready({ box = "asleep", room = PROXY })
 			h.r:wake_not_done()
