@@ -202,9 +202,10 @@ room.ROOM_OFF_DELAY_DEFAULT_S = 2   -- owner Q9 (2026-12-04, #19: 2 s, was 5)
 room.ROOM_OFF_DELAY_MAX_S = 300
 room.SLEEP_AFTER_AIRPLAY_DEFAULT_S = 20  -- #68, owner 2026-12-08
 room.SLEEP_AFTER_AIRPLAY_MAX_S = 300
-room.CAST_START_WINDOW_MS = 120000  -- #68: a video cast's playback (and its AirPlay bit) came ~17 s after its wake
+room.CAST_START_WINDOW_MS = 60000   -- #68: a video cast's playback (and its AirPlay bit) came ~17 s after its wake
 room.CAST_END_BURST_MS = 2000       -- #68: the end's own SupportedActions came within 0.6 s of it
 room.CAST_CHECK_DELAY_MS = 2000     -- #68: the AirPlay record changed 1 to 3 s after the box's events
+room.CAST_END_MEDIA_MS = 10000      -- #68 roomsim: an end comes with media events within this long
 room.CAST_CHECK_TRIES = 3           -- #68: checks per burst while the answer may lag (2, 4, 6 s after it)
 room.ID_MAX = 2147483647
 
@@ -957,6 +958,11 @@ function R:room_changed(old, new, now)
 		-- 2026-12-04: a wake 5 s after our Room Off was wrongly held back).
 		self.quiet_at, self.quiet_why = now, new == 0 and "a Room Off" or "the room leaving it"
 	end
+	if not ours and self.cast and self.cast.phase == "woke" then
+		-- #68 roomsim: a person changed the room before any AirPlay showed: they are using it
+		self:cast_clear()
+		self.log.info("room: the room changed before any AirPlay; Sleep After AirPlay does not apply")
+	end
 	if is_atv and not was_atv then
 		if not ours then self:selected_atv(now) end
 	elseif was_atv and not is_atv then
@@ -1054,8 +1060,15 @@ function R:cast_ask()
 	if not c then return end
 	c.tries = room.CAST_CHECK_TRIES
 	if not self.slots.cast_check then
+		c.armed_at = self:now()
 		self:arm("cast_check", room.CAST_CHECK_DELAY_MS, R.cast_check_due)
 	end
+end
+
+-- #68 roomsim: events came since `since` but none of them media lately: an app opened, not AirPlay.
+local function opened_only(c, since, now)
+	return c.event_at ~= nil and since ~= nil and c.event_at > since
+		and not within(c.media_at, now, room.CAST_END_MEDIA_MS)
 end
 
 -- An answer that changed nothing: the next try, if any is left.
@@ -1074,6 +1087,9 @@ function R:cast_check_due()
 end
 
 local CAST_EVENTS = { NowPlayingInfo = true, SupportedActions = true, _iMC = true, MediaControlStatus = true }
+-- Every captured end (a video cast, an extended desktop) came with these; an app opened sends only
+-- SupportedActions (docs/cast-end-design.md §2).
+local MEDIA_EVENTS = { NowPlayingInfo = true, _iMC = true, MediaControlStatus = true }
 
 function R:on_box_event(name)
 	if self.stopped then return end
@@ -1090,11 +1106,18 @@ function R:on_box_event(name)
 	end
 	local c = self.cast
 	if not c or not CAST_EVENTS[name] then return end
+	c.event_at = now
+	if MEDIA_EVENTS[name] then c.media_at = now end
 	if c.phase == "woke" and not within(c.at, now, room.CAST_START_WINDOW_MS) then
 		self:cast_clear()
 		return
 	end
-	if c.phase == "ended" and within(c.ended_at, now, room.CAST_END_BURST_MS) then return end
+	if c.phase == "ended" then
+		if within(c.ended_at, now, room.CAST_END_BURST_MS) then return end
+		-- #68 (found by roomsim): something happened during the wait; the sleep waits for its check
+		-- ("session" a new cast, "none" something opened, no answer at all keeps the box on).
+		self:disarm("cast_sleep")
+	end
 	self:cast_ask()
 end
 
@@ -1103,6 +1126,11 @@ function R:on_airplay(state)
 	local c = self.cast
 	if not c then return end
 	if state ~= "session" and state ~= "none" then
+		if c.phase == "ended" and not self.slots.cast_sleep and (c.tries or 0) <= 0 then
+			self:cast_clear()
+			self:say("Apple TV kept on: something happened on it after AirPlay ended and the network did not say what")
+			return
+		end
 		self:cast_retry()
 		return
 	end
@@ -1114,24 +1142,55 @@ function R:on_airplay(state)
 				self:cast_clear()
 				return
 			end
-			c.phase = "casting"
+			c.phase, c.casting_at = "casting", now
 			self:say("AirPlay on the Apple TV it woke: it sleeps " .. seconds(wait) .. " after AirPlay ends")
+			self:cast_absorbed()
 		elseif c.phase == "ended" then
 			self:disarm("cast_sleep")
-			c.phase = "casting"
+			c.phase, c.casting_at = "casting", now
 			self:say("Apple TV kept on: a new AirPlay session started")
+			self:cast_absorbed()
 		else
 			self:cast_retry() -- still on: the record may not show an end yet
 		end
+	elseif c.phase == "woke" and opened_only(c, c.at, now) then
+		-- #68 roomsim: no session and only an app's events since the wake (every captured AirPlay
+		-- start came with NowPlayingInfo): the person is using the box, so the rule is done
+		self:cast_clear()
+		self:say("Apple TV kept on: something was opened on it before any AirPlay")
 	elseif c.phase == "woke" then
 		self:cast_retry()
+	elseif c.phase == "casting" and opened_only(c, c.casting_at, now) then
+		-- #68 roomsim: not an end the box reported (an end missed when the network did not answer,
+		-- or answered late, then an app opened): keep it on.
+		self:cast_clear()
+		self:say("Apple TV kept on: AirPlay ended unseen and something was opened on it")
 	elseif c.phase == "casting" then
-		c.phase, c.ended_at = "ended", now
+		-- The end's own burst is counted from its events, which came before this answer (#68 roomsim:
+		-- from the answer, a new cast's start right after it was taken for the end's burst).
+		c.phase, c.ended_at = "ended", c.event_at -- nil: no end burst was seen, none to ignore
 		self:arm("cast_sleep", wait, R.cast_sleep_due)
 		self:say("AirPlay ended: the Apple TV sleeps in " .. seconds(wait) .. " unless something starts on it")
+	elseif c.phase == "ended" and (c.tries or 0) > 0 then
+		self:cast_retry() -- a new session's record may lag its events: decide on the round's last try
 	elseif c.phase == "ended" then
 		self:cast_clear()
 		self:say("Apple TV kept on: something was opened on it after AirPlay ended")
+	end
+end
+
+-- #68 (found by roomsim): the answer that just made the state "casting" may be the record lagging
+-- behind an end (a session that ended within the first check's 2 s, or before the wake was even
+-- reported). Events that came while the check was armed get a fresh round of checks; otherwise the
+-- round's remaining tries go on.
+function R:cast_absorbed()
+	local c = self.cast
+	if not c then return end
+	if c.event_at and c.armed_at and c.event_at > c.armed_at then
+		c.armed_at = nil
+		self:cast_ask()
+	else
+		self:cast_retry()
 	end
 end
 
