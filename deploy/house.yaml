@@ -1,6 +1,6 @@
 # Desired state of the house installation. This file is the source of truth;
 # a GitHub Deployment on the environment "house" is the observed state;
-# .github/workflows/drift.yml opens one issue labelled "deploy" when they differ.
+# .github/workflows/drift.yml was removed (#65): `deploy.py status` compares them.
 # docs/cicd-gitops-design.md, section 6. Flat key: value lines only.
 # Ported from corytron/c4-awolvision-driver@99368f3 deploy/house.yaml.
 # release: none with build: none is the start state: no release of this driver

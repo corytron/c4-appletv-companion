@@ -153,7 +153,7 @@ nothing below would change.
 | Versions, tags, the build, the checks, the publication | `.github/workflows/release.yml` (every job), `tools/build.sh` |
 | The package list | `src/*/driver.xml`, `build/manifest.json`; checked in `.github/workflows/ci.yml` (build job) and `.github/workflows/release.yml` |
 | Notes and title | `tools/changelog.py notes`, `.github/prerelease-notes.md`, `.github/release-notes.md`, `.github/codenames.json`, `.github/codename-notes.json` |
-| The house | `deploy/house.yaml`, `tools/deploy.py`, `.github/workflows/drift.yml` |
+| The house | `deploy/house.yaml`, `tools/deploy.py` |
 | Feedback | `.github/ISSUE_TEMPLATE/beta-feedback.yml`, `.github/labels.json` |
 | The first install beside the stock driver, and going back | the v1 contract (#2, [`design.md`](design.md) and the contract it grows into) |
 | The steps for the coordinator | [`release-checklist.md`](release-checklist.md#prerelease) |

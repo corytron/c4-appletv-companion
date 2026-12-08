@@ -341,13 +341,7 @@ workflow opens no issue. After a release exists:
    validates the file offline (`python3 tools/deploy.py validate`;
    `validate --online` also compares `build:` and `drivers:` with the
    release's `manifest.json`); merge the pull request.
-2. **The drift issue appears.** On the merge the drift workflow
-   (`.github/workflows/drift.yml`) compares the file with the newest
-   successful deployment and opens one issue labelled `deploy`, `Deploy
-   vX.Y (build N) to the house`, or updates the one already open; it never
-   opens a second. Add it to the project board by hand (`gh project
-   item-add 5 --owner corytron --url <issue url>`); the workflow's token
-   cannot.
+2. **No drift issue.** The drift workflow was removed (#65): nothing opens the deploy issue on a merge; `python3 tools/deploy.py drift --issue` does it on request.
 3. **Prepare and record the intent.** On the VM, `python3 tools/deploy.py
    start`, with `--note "changes <capabilities>: the owner reboots the
    controller from System Manager after the install"` when the build changes
