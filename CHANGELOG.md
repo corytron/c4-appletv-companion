@@ -14,6 +14,15 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Added
+- Sleep After AirPlay: when a video cast from a phone or a Mac desktop
+  extended or mirrored to the TV wakes a sleeping Apple TV, the Apple TV goes
+  back to sleep 20 s after AirPlay ends, and the room turns off with it. A new
+  cast, an app opened on the Apple TV or the Siri Remote picked up in those
+  20 s keeps it on; an Apple TV that was already on when AirPlay started stays
+  at its home screen, as before. New property **Sleep After AirPlay (s)**
+  (0 turns it off) (#68).
+
 ## 1.0 "Juliette", build 69 (2026-12-08)
 
 ### Fixed

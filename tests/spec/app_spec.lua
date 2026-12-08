@@ -699,6 +699,50 @@ describe("atv.app", function()
 			assert.same({}, h.sent("ROOM_OFF"), "the room is off already")
 		end)
 
+		it("#68: puts the Apple TV to sleep 20 s after the AirPlay session that woke it ends; the room follows",
+			function()
+			local h = automated({ power = 1, hid_echo = true })
+			h.wait(21000) -- G4
+			h.box:push_power(3) -- the phone's AirPlay connect woke it
+			h.pump()
+			assert.equal(1, #h.sent("SELECT_VIDEO_DEVICE"))
+			h.wait(2000)
+			h.net:online(h.binding)
+			h.pump()
+			assert.truthy(h.net:last_sent(h.binding):find("_airplay", 1, true), "the AirPlay record is asked for")
+			h.answer(fx.airplay_a("0x38644"))
+			assert.truthy(h.props["Last Action"]:find("AirPlay on the Apple TV it woke", 1, true),
+				h.props["Last Action"])
+			h.box:push_event("NowPlayingInfo") -- the session ends
+			h.box:push_event("SupportedActions")
+			h.pump()
+			h.wait(2000)
+			h.answer(fx.airplay_a("0x18644"))
+			assert.truthy(h.props["Last Action"]:find("AirPlay ended", 1, true), h.props["Last Action"])
+			-- h.answer ran the window on (MDNS_WINDOW_MS) after the answer started the 20 s.
+			h.wait(20000 - h.transport.MDNS_WINDOW_MS - 500)
+			assert.same({}, h.box:requests("_hidC"))
+			h.wait(1000)
+			local hid = h.box:requests("_hidC")
+			assert.equal(1, #hid)
+			assert.equal(12, hid[1]._c._hidC)
+			assert.equal("ASLEEP", h.var("POWER_STATE"))
+			h.wait(2500)
+			assert.equal(1, #h.sent("ROOM_OFF"))
+		end)
+
+		it("#68: no AirPlay answer changes nothing; the box stays on", function()
+			local h = automated({ power = 1, hid_echo = true })
+			h.wait(21000)
+			h.box:push_power(3)
+			h.pump()
+			h.wait(2000)
+			h.answer() -- the window ends with no answer
+			h.wait(60000)
+			assert.same({}, h.box:requests("_hidC"))
+			assert.equal("AWAKE", h.var("POWER_STATE"))
+		end)
+
 		it("wakes the Apple TV when the room selects it, and never selects it again (C2, R3, C5)", function()
 			local h = automated({ power = 1, hid_echo = true })
 			fake.set_variable(ROOM, 1000, tostring(PROXY))

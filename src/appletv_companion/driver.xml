@@ -172,6 +172,15 @@
 				<tooltip>On: wake the Apple TV when the room selects it. Turn off the Control4 Apple TV driver's Send Menu Tap on ON and Send Menu Tap/Hold on OFF</tooltip>
 			</property>
 			<property>
+				<name>Sleep After AirPlay (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>300</maximum>
+				<default>20</default>
+				<readonly>false</readonly>
+				<tooltip>When AirPlay (a cast or an extended desktop) woke the Apple TV, put it back to sleep this many seconds after AirPlay ends, unless something starts on it; the room then turns off. 0: never</tooltip>
+			</property>
+			<property>
 				<name>Debug Mode</name>
 				<type>LIST</type>
 				<items>

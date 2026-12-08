@@ -121,6 +121,31 @@ describe("atv.mdns", function()
 			end
 		end)
 
+		it("#68: reads an AirPlay record when asked for that service: identity from psi, flags from flags", function()
+			local list = mdns.parse(fx.airplay_a("0x38644"), mdns.AIRPLAY_SERVICE)
+			assert.equal(1, #list)
+			local e = list[1]
+			assert.equal("Room A._airplay._tcp.local", e.instance)
+			assert.equal(fx.ID_A, e.id)
+			assert.equal(0x38644, e.flags)
+			assert.equal(7000, e.port)
+			assert.is_true(mdns.airplay_session(e))
+			assert.equal(e, mdns.find(list, fx.ID_A:lower()))
+			local idle = mdns.parse(fx.airplay_a("0x18644"), mdns.AIRPLAY_SERVICE)[1]
+			assert.is_false(mdns.airplay_session(idle))
+			assert.is_false(mdns.airplay_session(nil))
+		end)
+
+		it("#68: a sleep proxy's AirPlay answer (port 0) is not the box's", function()
+			local list = mdns.parse(fx.airplay_a("0x38644", 0), mdns.AIRPLAY_SERVICE)
+			assert.is_nil(mdns.find(list, fx.ID_A))
+		end)
+
+		it("#68: an AirPlay answer read as Companion, and the reverse, gives no entry", function()
+			assert.same({}, (mdns.parse(fx.airplay_a("0x38644"))))
+			assert.same({}, (mdns.parse(fx.box_a, mdns.AIRPLAY_SERVICE)))
+		end)
+
 		it("refuses a query, an opcode or rcode, and what is not a DNS message", function()
 			assert.same({ nil, "a query, not an answer" }, { mdns.parse(fx.query) })
 			local opcode = fx.box_a:sub(1, 2) .. string.char(0x84 + 0x08, 0x00) .. fx.box_a:sub(5)

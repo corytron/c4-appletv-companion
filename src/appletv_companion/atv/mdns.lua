@@ -4,7 +4,10 @@
 -- every datagram it receives to parse.
 --
 --   mdns.query(service, id)   the question, a string (NUL bytes included)
---   mdns.parse(bytes)         list, msg | nil, err (never raises)
+--   mdns.parse(bytes, service) list, msg | nil, err (never raises); service
+--                             defaults to mdns.SERVICE (Companion)
+--   mdns.airplay_session(entry)  an AirPlay entry's flags show a receiver
+--                             session (#68, docs/cast-end-design.md §2)
 --   mdns.find(list, identity) the entry of the paired box, or nil
 --   mdns.lan_address(ip)      true for an address a box on the LAN may have
 --   mdns.pairing_disabled(entry), mdns.pin_supported(entry)   from rpFl
@@ -25,11 +28,13 @@
 --                pyatv's CaseInsensitiveDict in core/mdns.py
 --                _decode_properties); a key written without "=" is true
 --   id           txt.rpMRtID, the box's identity (pyatv helpers.py
---                get_unique_id), or nil
+--                get_unique_id), else txt.psi (an AirPlay record: the same
+--                value on the house's boxes, docs/cast-end-design.md §2), or nil
 --   model        txt.rpMd, else the "model" of the instance's
 --                _device-info._tcp TXT record, or nil
 --   flags        txt.rpFl as a number ("0x36782" is hex, as pyatv reads it:
---                protocols/companion/__init__.py, int(rpfl, 16)), or nil
+--                protocols/companion/__init__.py, int(rpfl, 16)), else an
+--                AirPlay record's txt.flags read the same way, or nil
 --   sleep_proxy  true when port is 0. pyatv calls a reply whose services all
 --                have port 0 "deep sleep" (MulticastMdnsScanner
 --                .datagram_received); the house's box answered asleep with
@@ -71,6 +76,7 @@ local mdns = {}
 mdns.GROUP = "224.0.0.251"
 mdns.PORT = 5353
 mdns.SERVICE = "_companion-link._tcp.local"
+mdns.AIRPLAY_SERVICE = "_airplay._tcp.local"
 mdns.QUERY_ID = 0x4331     -- any non-zero id; a legacy answer repeats it (RFC 6762 §6.7)
 mdns.MAX_PACKET = 9000
 mdns.MAX_QUESTIONS = 16
@@ -83,6 +89,9 @@ mdns.MAX_NAME = 255
 -- pairing supported.
 mdns.FLAG_PAIRING_DISABLED = 0x04
 mdns.FLAG_PIN_SUPPORTED = 0x4000
+-- AirPlay TXT flags: set while an AirPlay session (a cast, an extended or
+-- mirrored desktop) runs on the box; inferred from captures (#68).
+mdns.FLAG_AIRPLAY_SESSION = 0x20000
 
 local TYPE_A, TYPE_PTR, TYPE_TXT, TYPE_AAAA, TYPE_SRV = 1, 12, 16, 28, 33
 local CLASS_IN = 1
@@ -375,10 +384,12 @@ local function instances(msg, service)
 				inst.address = ip
 			end
 		end
-		inst.id = type(txt.rpmrtid) == "string" and txt.rpmrtid ~= "" and txt.rpmrtid or nil
+		local id = type(txt.rpmrtid) == "string" and txt.rpmrtid ~= "" and txt.rpmrtid
+			or type(txt.psi) == "string" and txt.psi ~= "" and txt.psi or nil
+		inst.id = id
 		local model = type(txt.rpmd) == "string" and txt.rpmd ~= "" and txt.rpmd or nil
 		inst.model = model or device_models[escape(inst.name):lower()]
-		inst.flags = hex_number(txt.rpfl)
+		inst.flags = hex_number(txt.rpfl) or hex_number(txt.flags)
 		inst.sleep_proxy = inst.port == 0
 		out[#out + 1] = inst
 	end
@@ -405,7 +416,8 @@ end
 
 -- The Companion instances of one datagram and the message; nil and why for
 -- anything that is not a parseable mDNS answer. Never raises.
-function mdns.parse(bytes)
+function mdns.parse(bytes, service)
+	service = type(service) == "string" and service ~= "" and service:lower() or mdns.SERVICE
 	local ok, msg = pcall(read_message, bytes)
 	if not ok then
 		if type(msg) == "table" and msg.mdns then
@@ -413,7 +425,7 @@ function mdns.parse(bytes)
 		end
 		return nil, "not parsed: " .. tostring(msg)
 	end
-	local linked, list = pcall(instances, msg, mdns.SERVICE)
+	local linked, list = pcall(instances, msg, service)
 	if not linked then
 		return nil, "not linked: " .. tostring(list)
 	end
@@ -476,6 +488,11 @@ end
 -- rpFl & 0x4000: PIN pairing is offered.
 function mdns.pin_supported(entry)
 	return type(entry) == "table" and bit_set(entry.flags, mdns.FLAG_PIN_SUPPORTED)
+end
+
+-- An AirPlay entry whose flags show a receiver session (#68).
+function mdns.airplay_session(entry)
+	return type(entry) == "table" and bit_set(entry.flags, mdns.FLAG_AIRPLAY_SESSION)
 end
 
 return mdns

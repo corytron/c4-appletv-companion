@@ -22,7 +22,9 @@
 --     t:is_open(), t.address, t.port, t.state ("connecting", "open",
 --     "closed")
 --
---   local q, err = transport.mdns_query(handlers, timeout_ms)
+--   local q, err = transport.mdns_query(handlers, timeout_ms, service)
+--       service: the DNS-SD service asked for (default mdns.SERVICE;
+--       mdns.AIRPLAY_SERVICE for the AirPlay check of #68)
 --       handlers.on_answer(entries)   the new entries (atv/mdns.lua parse) of
 --                                     one datagram that answered this query
 --       handlers.on_done(entries, stats)   once, at the end of the window:
@@ -389,7 +391,7 @@ function Query:cancel()
 	finish(self.w, false)
 end
 
-function transport.mdns_query(handlers, timeout_ms)
+function transport.mdns_query(handlers, timeout_ms, service)
 	handlers = type(handlers) == "table" and handlers or {}
 	if window then
 		return nil, "busy"
@@ -407,12 +409,13 @@ function transport.mdns_query(handlers, timeout_ms)
 	local id = new_id()
 	local w = {
 		binding = binding, id = id, handlers = handlers,
-		query = mdns.query(mdns.SERVICE, id),
+		service = type(service) == "string" and service ~= "" and service or mdns.SERVICE,
 		window_ms = whole(timeout_ms, transport.MDNS_WINDOW_MS, transport.MDNS_WINDOW_MIN_MS,
 			transport.MDNS_WINDOW_MAX_MS),
 		all = {}, keys = {},
 		stats = { id = id, sent = 0, datagrams = 0, parsed = 0, rejected = 0, dropped = 0 },
 	}
+	w.query = mdns.query(w.service, id)
 	if not created[binding] then
 		local ok, err = call("CreateNetworkConnection", C4.CreateNetworkConnection, C4, binding, mdns.GROUP)
 		if not ok then
@@ -474,7 +477,7 @@ function transport.received_from_network(binding, _, data, from)
 		return true
 	end
 	w.stats.parsed = w.stats.parsed + 1
-	local entries, msg = mdns.parse(data)
+	local entries, msg = mdns.parse(data, w.service)
 	if not entries or msg.id ~= w.id then
 		w.stats.rejected = w.stats.rejected + 1
 		return true

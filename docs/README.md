@@ -47,9 +47,15 @@ here and not on the front page of `README.md`.
 
 ## Feature contracts
 
-[`design.md`](design.md) is the only one so far (above). Every feature
-contract has a "Control4 guidelines" section that answers the checklist
-below (`CLAUDE.md`).
+[`design.md`](design.md) (above) and the features added since. Every
+feature contract has a "Control4 guidelines" section that answers the
+checklist below (`CLAUDE.md`).
+
+- [`cast-end-design.md`](cast-end-design.md) (current, #68): Sleep After
+  AirPlay. When an AirPlay session (a video cast, an extended Mac desktop)
+  woke the Apple TV, its end puts the box back to sleep after 20 s and the
+  room follows; what the box reports (three captures of 2026-12-08), the
+  rule, its edge cases and the property.
 
 - [`c4-av-guidelines.md`](c4-av-guidelines.md) (current): the checklist.
   What Control4 expects of a driver that selects a room's source, turns
