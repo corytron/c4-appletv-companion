@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.0 "Juliette", build 65 (2026-12-08)
+
 ### Changed
 - The guard against runaway room changes allows 6 automatic changes in
   2 minutes, then pauses for 10 minutes (was 4 in 10 minutes, then 30), so

@@ -11,6 +11,6 @@
 # shows as Driver Version); drivers: names the release's packages without .c4z.
 environment: house
 release: v1.0
-build: 61
+build: 65
 drivers: appletv_companion
 debug_mode: Off
