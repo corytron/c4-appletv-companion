@@ -14,6 +14,13 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Fixed
+- Waking the Apple TV turns the room on even right after a false wake sign
+  (such as a Top Shelf refresh) turned the room on and off again; before, a
+  wake within about 20 s of that sign left the room off (#47).
+- A Room Off no longer puts the Apple TV back to sleep when it slept by
+  itself and was woken again within the 5 s after the Room Off (#47).
+
 ## 1.0 "Juliette", build 57 (2026-12-08)
 
 ### Fixed

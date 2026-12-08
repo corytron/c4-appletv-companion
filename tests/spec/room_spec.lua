@@ -521,16 +521,30 @@ describe("atv.room", function()
 			says(h, "Turned the room on: the Apple TV woke")
 		end)
 
-		it("an Awake that comes after the check, within C4_WAKE_WINDOW_MS of the sign, selects nothing again",
-			function()
+		it("#47: an Awake after the check turned the room off again is a wake into an off room (R1): the room "
+			.. "is turned on", function()
+			local h = ready({ box = "asleep", room = 0 })
+			h.power("awake", "early") -- a false sign (a Top Shelf refresh)
+			h.advance(CONFIRM)
+			assert.same({ "select_room", "room_off" }, h.calls)
+			h.room(0) -- the Room Off lands
+			h.advance(1000)
+			h.power("awake") -- the person wakes the box, inside C4_WAKE_WINDOW_MS of the sign
+			h.advance(60000)
+			assert.same({ "select_room", "room_off", "select_room" }, h.calls)
+			assert.same({ E.ROOM_ON, E.ROOM_OFF, E.WOKE, E.ROOM_ON }, h.events)
+			says(h, "Turned the room on: the Apple TV woke")
+		end)
+
+		it("#47: after a reverted sign, further signs in the same sleep still act no more", function()
 			local h = ready({ box = "asleep", room = 0 })
 			h.power("awake", "early")
-			h.advance(CONFIRM + 1000)
-			h.power("awake")
+			h.advance(CONFIRM)
+			h.room(0)
+			h.advance(5000)
+			h.power("awake", "early")
 			h.advance(60000)
 			assert.same({ "select_room", "room_off" }, h.calls)
-			assert.same({ E.ROOM_ON, E.ROOM_OFF, E.WOKE }, h.events)
-			says(h, "this wake's early sign was acted on already")
 		end)
 
 		it("C7: a person's change of the room in between is never reverted", function()
@@ -770,6 +784,19 @@ describe("atv.room", function()
 			assert.same({ "sleep_box" }, h.calls)
 			assert.same({ E.PUT_TO_SLEEP, E.SLEPT }, h.events)
 			says(h, "Put the Apple TV to sleep")
+		end)
+
+		it("#47: the box's own sleep inside the guard ends it; a person's wake after that is left alone",
+			function()
+			local h = ready({ box = "awake", room = PROXY })
+			h.room(0)
+			h.advance(1000)
+			h.power("asleep") -- the box goes to sleep by itself
+			assert.is_nil(h.pending().box_sleep)
+			h.advance(2000)
+			h.power("awake") -- the person wakes it again, inside SLEEP_GUARD_MS of the Room Off
+			h.advance(60000)
+			assert.is_nil(table.concat(h.calls, ","):find("sleep_box", 1, true))
 		end)
 
 		it("C1: the room selecting the Apple TV again inside the guard keeps the box awake", function()
