@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.0 "Juliette", build 61 (2026-12-08)
+
 ### Fixed
 - Waking the Apple TV turns the room on even right after a false wake sign
   (such as a Top Shelf refresh) turned the room on and off again; before, a
