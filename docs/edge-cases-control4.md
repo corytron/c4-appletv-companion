@@ -269,8 +269,8 @@ it, C1) is not pathing and moves no room. It is still opt-in.
 Constants proposed (not properties unless section 4 says so):
 `ROOM_SETTLE` 1 s, `WAKE_HOLD` 1 s (the Awake state must hold this long before
 a room is switched on), `C4_WAKE_WINDOW` 20 s, `ROOM_OFF_QUIET` 20 s,
-`VETO_WINDOW` 60 s, `VERIFY` 5 s, flap cap 4 automatic room actions per room
-per 10 min then a 30 min pause, reconnect gap `G` 10 min. Every number is for
+`VETO_WINDOW` 60 s, `VERIFY` 5 s, flap cap 6 automatic room actions per room
+per 2 min then a 10 min pause (owner, #52; was 4 per 10 min then 30 min), reconnect gap `G` 10 min. Every number is for
 the 2026-12-05 timings to correct.
 
 ### 3.1 The room's state at a wake or a sleep
@@ -342,7 +342,7 @@ the 2026-12-05 timings to correct.
 | D2 | The dealer wants to do it in programming | **O**: events, variables and conditionals of section 4; the recipe in the manual (4.6) |
 | D3 | Temporary pause (a party, a technician) | **O**: commands `Pause Room Automation` (minutes) and `Resume Room Automation`; persisted with its end time |
 | F1 | Wake and sleep flap (a link drop, a quick remote mash) | **A**: `WAKE_HOLD`, the S1 delay and the settle fold them |
-| F2 | Automatic actions keep happening | **A**: at most 4 per room in 10 min; then the room pauses for 30 min, Status and the `Automation Paused` event say so |
+| F2 | Automatic actions keep happening | **A**: at most 6 per room in 2 min; then the room pauses for 10 min (owner, 2026-12-08, #52: 4 in 10 min paused people toggling the remote; a real loop cycles every ~10 s and is still caught within a minute), Status and the `Automation Paused` event say so |
 | F3 | Power unknown (not paired, not connected, no first push yet) | **A**: no actions; `POWER_STATE` "Unknown"; conditionals answer false |
 
 ## 4. What the driver exposes

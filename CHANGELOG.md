@@ -14,6 +14,20 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Changed
+- The guard against runaway room changes allows 6 automatic changes in
+  2 minutes, then pauses for 10 minutes (was 4 in 10 minutes, then 30), so
+  turning the Apple TV on and off a few times with the remote no longer
+  pauses the room automation (#52).
+
+### Fixed
+- When the room selects the Apple TV and its wake does not take (for
+  example, it is put back to sleep with the remote within a few seconds),
+  the room no longer stays on a sleeping Apple TV: it turns off after
+  Room Off Delay (#52).
+- A remote sleep shortly after the driver's own sleep is no longer answered
+  with a wake when the room selected the Apple TV meanwhile (#52).
+
 ## 1.0 "Juliette", build 61 (2026-12-08)
 
 ### Fixed
