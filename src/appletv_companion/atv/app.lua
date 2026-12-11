@@ -539,6 +539,7 @@ function A:room_actions()
 		sleep_box = function() self:box_command("sleep") end,
 		wake_box = function() self:box_command("wake") end,
 		check_airplay = function() self:check_airplay() end,
+		check_alive = function() self:check_alive() end,
 		fire_event = function(name) self:fire(name) end,
 		set_variable = function(name, value) self:set_var(name, value) end,
 		last_action = function(text) self:last_action(text) end,
@@ -845,6 +846,25 @@ end
 -- #68: one question for the paired box's AirPlay record; its answer goes to the
 -- room as "session" (bit 0x20000 set), "none", or nil (no answer, or the
 -- question could not go out). One at a time; never while discovery runs.
+-- #76 (roomsim): before a timed sleep (after AirPlay, the stage reset) the room asks the box for its
+-- state: on a half-dead session it cannot see an app opened or a cast started, so the sleep goes out
+-- only on an answer; no answer ends the session (a check's rule) and the reconnect drops the rule.
+function A:check_alive()
+	local link = self.link
+	if not (link and link.ready and link.session) then
+		self.room:on_alive_check(false)
+		return
+	end
+	local ok = link.session:check("before a timed sleep", function(name)
+		if self.link == link then
+			self.room:on_alive_check(name ~= nil)
+		end
+	end)
+	if not ok then
+		self.room:on_alive_check(false)
+	end
+end
+
 function A:check_airplay()
 	if self.airplay_query or self.query or self.stopped then return end
 	local identity = self.store:record().identity
@@ -1232,7 +1252,11 @@ function A:deliver(link, name, how)
 			self.first_origin = "reconnect"
 		end
 	elseif how == "probe" and class and class ~= link.class then
-		origin = "reconnect" -- a missed push: believed only as N10 believes a gap
+		-- #76: a missed push, found within one 15 s probe (asleep too): taken as the box's push, as a
+		-- state check's is, so a wake the box did not push still turns the room on.
+		self.log.warn("the Apple TV did not push its power state: a liveness check found it %s (believed %s);"
+			.. " taken as its push", name, BELIEF[link.class] or "unknown")
+		origin = "push"
 	else
 		origin = "push"
 	end

@@ -207,6 +207,7 @@ room.CAST_END_BURST_MS = 2000       -- #68: the end's own SupportedActions came 
 room.CAST_CHECK_DELAY_MS = 2000     -- #68: the AirPlay record changed 1 to 3 s after the box's events
 room.CAST_END_MEDIA_MS = 10000      -- #68 roomsim: an end comes with media events within this long
 room.CAST_CHECK_TRIES = 3           -- #68: checks per burst while the answer may lag (2, 4, 6 s after it)
+room.STAGE_RESET_MS = 120000        -- #76, owner 2026-12-11: found awake, room off, unused this long: sleep it
 room.ID_MAX = 2147483647
 
 room.EVENTS = {
@@ -527,8 +528,10 @@ end
 
 function R:lost()
 	local was = self.connected
+	self.lost_at = self:now()
 	self.connected, self.pending_origin = false, nil
 	self:set_power("unknown")
+	self:stage_cancel()
 	if self:cast_clear() then
 		self:say("Apple TV left as it is: the connection dropped before its sleep after AirPlay")
 	end
@@ -541,8 +544,9 @@ function R:lost()
 end
 
 -- A first reading (G1, L2): shown, nothing acts, except a wake the room
--- asked for and that could not be sent yet (C2, N4).
-function R:reading(state, now)
+-- asked for and that could not be sent yet (C2, N4). After a reconnect (#76, roomsim): our Wake
+-- lost on the dead session is sent again, and a box asleep with the room on it turns the room off.
+function R:reading(state, now, reconnect)
 	self:set_power(state)
 	self.known = CLASS[state]
 	self:cast_clear()
@@ -554,7 +558,43 @@ function R:reading(state, now)
 	else
 		self.asleep_at, self.early_spent = now, false
 		self.sleep_pending = false
-		self:wake_if_wanted(now)
+		local cfg = self.cfg
+		local sent
+		if self.wake_pending and within(self.wake_sent_at, now, room.C4_WAKE_WINDOW_MS)
+			and cfg.automation and cfg.wake_on_room_select and self:on_atv() then
+			-- #76 (roomsim): our Wake went out on a session that had gone dead, and the box is still
+			-- asleep with the room on it: send it again; its 10 s check turns the room off if it fails.
+			-- Only within C4_WAKE_WINDOW_MS of it: later, a remote sleep we could not see is likelier.
+			self.wake_pending = false
+			sent = self:send_box("wake", "the room selected it; the last Wake did not reach it")
+		else
+			sent = self:wake_if_wanted(now)
+		end
+		if reconnect and not sent then
+			-- #76 (roomsim): a Wake still pending is over: the box is asleep after it. Kept, it would
+			-- block the next select's Wake for up to C4_WAKE_WINDOW_MS.
+			self.wake_pending = false
+		end
+		local chosen = self.atv_selected_at ~= nil
+			and (within(self.atv_selected_at, now, room.C4_WAKE_WINDOW_MS)
+				or (self.lost_at ~= nil and self.atv_selected_at >= self.lost_at))
+		if reconnect and not sent and chosen and cfg.automation and self:on_atv() then
+			-- #76 review: a person selected the Apple TV during the gap or just now: no Room Off undoes
+			-- that. A wanted wake still in time went out above; a later one has expired (N4), and without
+			-- Wake On Room Select the stock driver's wake may be on its way.
+			self:say("Room left as it is: the room selected the Apple TV while the connection was down")
+		elseif reconnect and not sent and cfg.automation and self:on_atv() and not self.slots.room_off then
+			-- #76 (roomsim): asleep with the room on it (an early sign's select whose wake never came,
+			-- a Wake that did not take): the state a sleep's Room Off is for (S1).
+			self.wake_pending = false
+			if cfg.room_off_delay_ms <= 0 then
+				self:room_off_due()
+			else
+				self:arm("room_off", cfg.room_off_delay_ms, R.room_off_due)
+				self:say("The Apple TV is asleep with the room on it: the room turns off in "
+					.. seconds(cfg.room_off_delay_ms) .. " unless it wakes")
+			end
+		end
 	end
 end
 
@@ -575,11 +615,11 @@ function R:reconnect_reading(state, now)
 		self.wake_pending = false
 		if self:disarm("room_off") then
 			self:say("Room left on: the Apple TV was awake when it answered again")
-		else
+		elseif not self:stage_reset_arm() then
 			self:say("Room left as it is: the Apple TV was awake when it answered again (not taken for a wake)")
 		end
 	else
-		self:reading(state, now)
+		self:reading(state, now, true)
 	end
 end
 
@@ -654,6 +694,7 @@ end
 
 function R:awake(now)
 	self:fire(room.EVENTS.WOKE)
+	self:stage_cancel()
 	self:cast_wake(now)
 	self.wake_pending = false
 	self.want_wake_until = nil
@@ -749,6 +790,7 @@ end
 function R:asleep(now, how)
 	self:fire(room.EVENTS.SLEPT)
 	self:cast_clear()
+	self:stage_cancel()
 	self.asleep_at, self.early_spent = now, false
 	self:end_early()
 	self.sleep_pending = false
@@ -930,6 +972,9 @@ end
 
 function R:room_changed(old, new, now)
 	local proxy = self.cfg.proxy_id
+	if self:stage_cancel() then
+		self:say("Apple TV left as it is: the room changed while it was awake with the room off")
+	end
 	local was_atv, is_atv = proxy ~= nil and old == proxy, proxy ~= nil and new == proxy
 	if self:disarm("hold") then
 		self:say("Room left as it is: the room changed before it was turned on")
@@ -1034,6 +1079,10 @@ end
 -- Ends the rule's state; true when a sleep after AirPlay was waiting.
 function R:cast_clear()
 	local waiting = self:disarm("cast_sleep")
+	if self.confirming and self.confirming.kind == "cast" then
+		self.confirming = nil
+		waiting = true
+	end
 	self:disarm("cast_check")
 	self.cast = nil
 	return waiting
@@ -1094,6 +1143,9 @@ local MEDIA_EVENTS = { NowPlayingInfo = true, _iMC = true, MediaControlStatus = 
 function R:on_box_event(name)
 	if self.stopped then return end
 	local now = self:now()
+	if self:stage_cancel() then
+		self:say("Apple TV left on: it was used while the room was off")
+	end
 	if name == "PushSiriRemoteInfo" then
 		self.remote_at = now
 		local c = self.cast
@@ -1113,7 +1165,12 @@ function R:on_box_event(name)
 		return
 	end
 	if c.phase == "ended" then
-		if within(c.ended_at, now, room.CAST_END_BURST_MS) then return end
+		if self.confirming and self.confirming.kind == "cast" then
+			-- #76: something happened while the sleep's state check was out: decide again
+			self.confirming = nil
+		elseif within(c.ended_at, now, room.CAST_END_BURST_MS) then
+			return
+		end
 		-- #68 (found by roomsim): something happened during the wait; the sleep waits for its check
 		-- ("session" a new cast, "none" something opened, no answer at all keeps the box on).
 		self:disarm("cast_sleep")
@@ -1195,12 +1252,83 @@ function R:cast_absorbed()
 end
 
 function R:cast_sleep_due()
+	local e = self.cast
+	if e and e.phase == "ended" and self:cast_enabled() and self:box() == "on"
+		and self:confirm_first("cast", R.cast_sleep_due) then
+		return
+	end
 	local c = self.cast
 	self:cast_clear()
 	if not c or c.phase ~= "ended" or not self:cast_enabled() then return end
 	if self:box() ~= "on" then return end
 	if self:send_box("sleep", "the AirPlay session that woke it ended") then
 		self.cast_sleep_at = self.sleep_sent_at
+	end
+end
+
+-- #76 (roomsim): a timed sleep (after AirPlay, the stage reset) goes out only once the box has
+-- answered a state check asked at its due time: on a half-dead session the driver cannot see an app
+-- opened or a cast started meanwhile. No answer ends that session, and its reconnect drops the rule.
+-- Returns true while the answer is awaited; the due function runs again on a yes.
+function R:confirm_first(kind, fn)
+	if self.confirmed == kind then
+		self.confirmed = nil
+		return false
+	end
+	self.confirming = { kind = kind, fn = fn }
+	self:act("check_alive")
+	return true
+end
+
+function R:on_alive_check(ok)
+	local c = self.confirming
+	self.confirming = nil
+	if not c or self.stopped then return end
+	if not ok then
+		if c.kind == "stage" then self.stage_on = false end
+		self:say("Apple TV left on: it did not answer when asked before its sleep")
+		return
+	end
+	self.confirmed = c.kind
+	c.fn(self)
+	self.confirmed = nil
+end
+
+-- Stage reset (#76, owner 2026-12-11) -------------------------------------------------
+-- A reconnect that finds the box awake is not taken for a wake (N10): the room stays as it is. With
+-- the room off, nobody watches it: unless the box is used (any event from it, the Siri Remote) or the
+-- room changes within STAGE_RESET_MS, it is put to sleep so the next wake starts from a sleeping box.
+
+-- Ends a stage reset in wait (and a sleep awaiting its state check): true if one was.
+function R:stage_cancel()
+	if self.confirming and self.confirming.kind == "stage" then self.confirming = nil end
+	local was = self.stage_on
+	self.stage_on = false
+	self:disarm("stage_reset")
+	return was
+end
+
+function R:stage_reset_arm()
+	local cfg = self.cfg
+	if not (cfg.automation and cfg.proxy_id) or self.selected ~= 0 then return false end
+	self.stage_on = true
+	self:arm("stage_reset", room.STAGE_RESET_MS, R.stage_reset_due)
+	self:say("Room left off: the Apple TV was awake when it answered again; it sleeps in "
+		.. seconds(room.STAGE_RESET_MS) .. " unless it is used")
+	return true
+end
+
+function R:stage_reset_due()
+	if not self.stage_on then return end
+	if not self.cfg.automation or self.selected ~= 0 or self:box() ~= "on" then
+		self.stage_on = false
+		return
+	end
+	if self:confirm_first("stage", R.stage_reset_due) then return end
+	self.stage_on = false
+	if not self.cfg.automation or self.selected ~= 0 or self:box() ~= "on" then return end
+	if self:send_box("sleep", "it was awake with the room off and unused after the connection came back") then
+		self.cast_sleep_at = self.sleep_sent_at -- not a Room Off's sleep: a wake after it is a person's
 	end
 end
 

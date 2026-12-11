@@ -31,7 +31,7 @@ Sources and the verified/inferred marks are in the research notes (`docs/researc
    - Awake→Asleep turns a room off only while the Apple TV is still its source, after 2 s (owner, 2026-12-04, #19; 5 s before).
    - A wake Control4 caused (stock Menu tap, our own wake) or one right after a Room Off switches nothing; a person's Room Off wins; commands never repeat; the first reading after start, update or reconnect never turns a room on.
    - Optional: sleep the box at Room Off when no room uses it (otherwise, with Sleep After = Never, the next wake is never seen); wake it when a room selects it, so the stock driver's Menu taps can be turned off (Q13), removing the loop and the playback interruptions they cause.
-   - Nothing contacts a box last seen asleep on a timer (reconnects are reported to wake boxes); one liveness request a minute while awake.
+   - Nothing contacts a box last seen asleep on a timer (reconnects are reported to wake boxes); one liveness request a minute while awake. *(Superseded by #76: one liveness request every 15 s in every state; a sleeping box answers it without waking.)*
 5. **Credentials** in persisted driver data, never in a property shown in Composer.
 
 ## 4. Owner's decisions (2026-12-04, issue #3)
@@ -49,7 +49,7 @@ Sources and the verified/inferred marks are in the research notes (`docs/researc
 - **Q13** The stock driver's `Send Menu Tap on ON` and `Send Menu Tap/Hold on OFF` **must be off** (documented as an installation requirement); our driver wakes the box when the room selects the Apple TV. They are turned off when our driver is installed, not before (until then the Menu tap is what wakes the box). Cost, accepted: with our driver down, selecting the Apple TV no longer wakes it, and Room Off no longer backs out of playback.
 - **Q14** Not applicable (one room per driver).
 - **Q15** Linked rooms: act anyway.
-- **Q16** Liveness check every 15 s while awake; nothing while asleep.
+- **Q16** Liveness check every 15 s while awake; nothing while asleep. **Changed 2026-12-11 (#76):** every 15 s in every state, asleep included ("I'm ok with it being chatty if it means it will perceptually work better"); a bedroom session went half-dead while asleep and a wake was missed. Also #76: an Apple TV a reconnect finds awake with the room off is put to sleep after 2 min unused (stage reset).
 - **Q17** The box is the active home hub and the only Apple TV for now; more will come (so: several instances, and other boxes as sleep proxies later).
 - **Q18** Folded into Q3 and discovery by identity: no DHCP reservation needed.
 - **Q19** No overnight test: too disruptive in a lived-in house. Connection-in-sleep is judged from T6/T8.

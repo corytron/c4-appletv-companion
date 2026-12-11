@@ -14,6 +14,25 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Added
+- When the connection comes back and finds the Apple TV awake with the room
+  off, the driver puts the Apple TV back to sleep after 2 minutes unless it
+  is used or the room changes, so the next wake starts the room as usual
+  (#76).
+- When the connection comes back, a Wake the driver sent in the last 20 s
+  that never reached the Apple TV is sent again, and an Apple TV found asleep
+  with the room still on it turns the room off after Room Off Delay (#76).
+- Before a timed sleep (Sleep After AirPlay, the 2-minute reset), the driver
+  first asks the Apple TV for its state. The sleep goes out only if the
+  Apple TV answers, so a silent connection never puts to sleep an Apple TV
+  that someone may be using (#76).
+
+### Changed
+- The driver now checks the connection every 15 s while the Apple TV sleeps,
+  as it already did while it was awake. A connection that went silent while
+  asleep made the driver miss a wake. A wake the Apple TV did not report is
+  now found within 15 s and turns the room on as a reported one does (#76).
+
 ## 1.1 "Walker", build 87 (2026-12-08)
 
 ### Added
