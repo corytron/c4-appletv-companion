@@ -206,6 +206,7 @@ room.CAST_START_WINDOW_MS = 60000   -- #68: a video cast's playback (and its Air
 room.CAST_END_BURST_MS = 2000       -- #68: the end's own SupportedActions came within 0.6 s of it
 room.CAST_CHECK_DELAY_MS = 2000     -- #68: the AirPlay record changed 1 to 3 s after the box's events
 room.CAST_END_MEDIA_MS = 10000      -- #68 roomsim: an end comes with media events within this long
+room.CAST_OPEN_ALONE_MS = 1000      -- #77 roomsim: a SupportedActions with no media event this close is an app opened
 room.CAST_CHECK_TRIES = 3           -- #68: checks per burst while the answer may lag (2, 4, 6 s after it)
 room.STAGE_RESET_MS = 120000        -- #76, owner 2026-12-11: found awake, room off, unused this long: sleep it
 room.ID_MAX = 2147483647
@@ -586,12 +587,17 @@ function R:reading(state, now, reconnect)
 			-- that. A wanted wake still in time went out above; a later one has expired (N4), and without
 			-- Wake On Room Select the stock driver's wake may be on its way.
 			self:say("Room left as it is: the room selected the Apple TV while the connection was down")
-		elseif reconnect and not sent and cfg.automation and self:on_atv() and not self.slots.room_off then
+		elseif reconnect and not sent and cfg.automation and not self.slots.room_off
+			and (self:on_atv() or (self.verify and self.verify.kind == "select")) then
+			-- (#77 roomsim: our select still landing counts as the room on it; room_off_due checks
+			-- the room again when it is due)
 			-- #76 (roomsim): asleep with the room on it (an early sign's select whose wake never came,
 			-- a Wake that did not take): the state a sleep's Room Off is for (S1).
 			self.wake_pending = false
-			if cfg.room_off_delay_ms <= 0 then
+			if cfg.room_off_delay_ms <= 0 and self:on_atv() then
 				self:room_off_due()
+			elseif cfg.room_off_delay_ms <= 0 then
+				self:arm("room_off", room.VERIFY_MS, R.room_off_due) -- #77 review: once our select lands
 			else
 				self:arm("room_off", cfg.room_off_delay_ms, R.room_off_due)
 				self:say("The Apple TV is asleep with the room on it: the room turns off in "
@@ -1165,6 +1171,7 @@ function R:on_box_event(name)
 	local c = self.cast
 	if not c or not CAST_EVENTS[name] then return end
 	c.event_at = now
+	c.prev_media_at = c.media_at
 	if MEDIA_EVENTS[name] then c.media_at = now end
 	if c.phase == "woke" and not within(c.at, now, room.CAST_START_WINDOW_MS) then
 		self:cast_clear()
@@ -1176,6 +1183,13 @@ function R:on_box_event(name)
 			self.confirming = nil
 		elseif within(c.ended_at, now, room.CAST_END_BURST_MS) then
 			return
+		end
+		-- #77 roomsim: an app opened during the wait (a SupportedActions with no media event beside
+		-- it) is a person using the box: a cast after it starts a chain of its own.
+		if MEDIA_EVENTS[name] then
+			if within(c.sa_at, now, room.CAST_OPEN_ALONE_MS) then c.sa_at = nil end
+		elseif name == "SupportedActions" and not within(c.prev_media_at, now, room.CAST_OPEN_ALONE_MS) then
+			c.sa_at = c.sa_at or now
 		end
 		-- #68 (found by roomsim): something happened during the wait; the sleep waits for its check
 		-- ("session" a new cast, "none" something opened, no answer at all keeps the box on).
@@ -1194,6 +1208,13 @@ function R:on_airplay(state)
 			self:say("Apple TV kept on: something happened on it after AirPlay ended and the network did not say what")
 			return
 		end
+		if c.phase == "casting" and (c.tries or 0) <= 0 and not self.slots.cast_check then
+			-- #77 roomsim: the round's last check unanswered while AirPlay ran: whether it ended is
+			-- unknown, and a later session's start would be taken for its end. Keep the box on.
+			self:cast_clear()
+			self:say("Apple TV kept on: the network did not say whether AirPlay ended")
+			return
+		end
 		self:cast_retry()
 		return
 	end
@@ -1208,9 +1229,12 @@ function R:on_airplay(state)
 			c.phase, c.casting_at = "casting", now
 			self:say("AirPlay on the Apple TV it woke: it sleeps " .. seconds(wait) .. " after AirPlay ends")
 			self:cast_absorbed()
+		elseif c.phase == "ended" and c.sa_at and not within(c.sa_at, now, room.CAST_OPEN_ALONE_MS) then
+			self:cast_clear()
+			self:say("Apple TV kept on: something was opened on it after AirPlay ended")
 		elseif c.phase == "ended" then
 			self:disarm("cast_sleep")
-			c.phase, c.casting_at = "casting", now
+			c.phase, c.casting_at, c.sa_at = "casting", now, nil
 			self:say("Apple TV kept on: a new AirPlay session started")
 			self:cast_absorbed()
 		else
@@ -1228,10 +1252,16 @@ function R:on_airplay(state)
 		-- or answered late, then an app opened): keep it on.
 		self:cast_clear()
 		self:say("Apple TV kept on: AirPlay ended unseen and something was opened on it")
+	elseif c.phase == "casting" and not c.reasked and within(c.media_at, now, room.CAST_CHECK_DELAY_MS) then
+		-- #77 roomsim: a media event younger than the record's lag (a new session starting as the
+		-- old one ended): this "none" may be the gap between the two. Ask once more.
+		c.reasked = true
+		c.armed_at = nil
+		self:cast_ask()
 	elseif c.phase == "casting" then
 		-- The end's own burst is counted from its events, which came before this answer (#68 roomsim:
 		-- from the answer, a new cast's start right after it was taken for the end's burst).
-		c.phase, c.ended_at = "ended", c.event_at -- nil: no end burst was seen, none to ignore
+		c.phase, c.ended_at, c.reasked = "ended", c.event_at, nil -- nil: no end burst was seen, none to ignore
 		self:arm("cast_sleep", wait, R.cast_sleep_due)
 		self:say("AirPlay ended: the Apple TV sleeps in " .. seconds(wait) .. " unless something starts on it")
 	elseif c.phase == "ended" and (c.tries or 0) > 0 then

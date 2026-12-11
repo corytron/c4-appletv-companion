@@ -1019,6 +1019,19 @@ describe("atv.room", function()
 			assert.same({}, h.calls, "no wake (it expired), and no Room Off undoes the person's select (#76 review)")
 		end)
 
+		it("#77 roomsim: our early-sign select still landing at a reconnect that finds the box asleep: Room Off", function()
+			local h = ready({ box = "asleep", room = 0 })
+			h.director = false
+			h.r:early_sign(h.now) -- the early sign: our select goes out
+			assert.same({ "select_room" }, h.calls)
+			h.power(nil, "lost")
+			h.power("asleep", "reconnect")
+			h.r:on_room_variable(1000, tostring(PROXY)) -- it lands
+			h.director = true
+			h.advance(DELAY)
+			assert.same({ "select_room", "room_off" }, h.calls)
+		end)
+
 		it("#76 review: a select just before a reconnect that finds the box asleep is not undone", function()
 			local h = ready({ box = "asleep", room = 0, settings = { wake_on_room_select = false } })
 			h.power(nil, "lost")
@@ -1589,6 +1602,37 @@ describe("atv.room", function()
 			assert.same({}, h.calls)
 		end)
 
+		it("#77 roomsim: a new session as the old one ends (record lagging) is asked again, not the end", function()
+			local h = casting()
+			h.r:on_box_event("NowPlayingInfo") -- the old session ends
+			h.advance(CHECK)
+			h.r:on_airplay("session") -- the record lags the end
+			h.advance(CHECK - 200)
+			h.r:on_box_event("NowPlayingInfo") -- the new session's playback
+			h.advance(200)
+			h.r:on_airplay("none") -- the gap between the two
+			assert.equal("casting", h.r:snapshot().cast)
+			h.advance(CHECK)
+			h.r:on_airplay("session")
+			assert.equal("casting", h.r:snapshot().cast)
+		end)
+
+		it("#77 roomsim: an app opened in the wait, then a cast: the rule ends", function()
+			local h = casting()
+			ended(h)
+			h.advance(5000)
+			h.r:on_box_event("SupportedActions") -- an app opened (no media event beside it)
+			h.advance(4000)
+			h.r:on_box_event("NowPlayingInfo") -- a cast starts
+			h.r:on_box_event("SupportedActions")
+			h.advance(CHECK)
+			h.r:on_airplay("session")
+			says(h, "something was opened on it after AirPlay ended")
+			assert.is_nil(h.r:snapshot().cast)
+			h.advance(WAIT * 3)
+			assert.same({}, h.calls)
+		end)
+
 		it("the end's own burst (events up to 0.6 s after it, before its answer) asks nothing more", function()
 			local h = casting()
 			h.r:on_box_event("_iMC")
@@ -1731,7 +1775,9 @@ describe("atv.room", function()
 			end
 			h.advance(CHECK * 5)
 			assert.equal(room.CAST_CHECK_TRIES, h.checks)
-			assert.equal("casting", h.r:snapshot().cast)
+			-- #77 roomsim: a whole round unanswered while casting ends the rule, the box kept on
+			assert.is_nil(h.r:snapshot().cast)
+			says(h, "the network did not say whether AirPlay ended")
 		end)
 
 		it("review: a wake soon after this rule's own sleep is a person's: the room comes on, a new cast is followed",
@@ -1846,13 +1892,11 @@ describe("atv.room", function()
 				h.advance(CHECK)
 				h.r:on_airplay(nil)
 			end
-			assert.equal("casting", h.r:snapshot().cast)
+			-- #77 roomsim: the unanswered round already ends the rule, the box kept on
+			assert.is_nil(h.r:snapshot().cast)
+			says(h, "the network did not say whether AirPlay ended")
 			h.advance(10000)
 			h.r:on_box_event("SupportedActions") -- an app opened, 16 s later
-			h.advance(CHECK)
-			h.r:on_airplay("none")
-			says(h, "Apple TV kept on: AirPlay ended unseen and something was opened on it")
-			assert.is_nil(h.r:snapshot().cast)
 			h.advance(WAIT * 2)
 			assert.same({}, h.calls)
 		end)
@@ -1865,12 +1909,10 @@ describe("atv.room", function()
 			h.advance(CHECK)
 			h.r:on_airplay("session")
 			h.advance(CHECK)
-			h.r:on_airplay(nil) -- the round runs out
+			h.r:on_airplay(nil) -- the round runs out: #77, the rule ends, the box kept on
+			says(h, "the network did not say whether AirPlay ended")
 			h.advance(5000)
 			h.r:on_box_event("SupportedActions") -- an app opened, 11 s after the end
-			h.advance(CHECK)
-			h.r:on_airplay("none")
-			says(h, "Apple TV kept on: AirPlay ended unseen and something was opened on it")
 			h.advance(WAIT * 2)
 			assert.same({}, h.calls)
 		end)
