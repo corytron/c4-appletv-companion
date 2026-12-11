@@ -555,6 +555,9 @@ function R:reading(state, now, reconnect)
 	if self.known == "on" then
 		self.wake_pending = false
 		self:disarm("room_off")
+		-- #76 (owner, 2026-12-11): awake with the room off at a first reading (driver start,
+		-- controller reboot) or a reconnect: the same stage reset as awake-after-asleep
+		self:stage_reset_arm()
 	else
 		self.asleep_at, self.early_spent = now, false
 		self.sleep_pending = false
@@ -965,6 +968,9 @@ function R:on_room_variable(var, value)
 	end
 	local old = self.selected
 	self.selected = id
+	if old == nil and id == 0 and self.known == "on" and not self.stage_on then
+		self:stage_reset_arm() -- #76: the room's baseline came after the box's first reading
+	end
 	if old == nil or old == id then return true end -- a baseline, or no change
 	self:room_changed(old, id, self:now())
 	return true
@@ -1313,7 +1319,7 @@ function R:stage_reset_arm()
 	if not (cfg.automation and cfg.proxy_id) or self.selected ~= 0 then return false end
 	self.stage_on = true
 	self:arm("stage_reset", room.STAGE_RESET_MS, R.stage_reset_due)
-	self:say("Room left off: the Apple TV was awake when it answered again; it sleeps in "
+	self:say("Room left off: the Apple TV is awake with the room off; it sleeps in "
 		.. seconds(room.STAGE_RESET_MS) .. " unless it is used")
 	return true
 end
@@ -1327,7 +1333,7 @@ function R:stage_reset_due()
 	if self:confirm_first("stage", R.stage_reset_due) then return end
 	self.stage_on = false
 	if not self.cfg.automation or self.selected ~= 0 or self:box() ~= "on" then return end
-	if self:send_box("sleep", "it was awake with the room off and unused after the connection came back") then
+	if self:send_box("sleep", "it was awake with the room off and unused") then
 		self.cast_sleep_at = self.sleep_sent_at -- not a Room Off's sleep: a wake after it is a person's
 	end
 end
