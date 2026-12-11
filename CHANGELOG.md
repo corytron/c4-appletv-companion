@@ -33,6 +33,13 @@ listed; what a prerelease brought is in the release that follows it.
   asleep made the driver miss a wake. A wake the Apple TV did not report is
   now found within 15 s and turns the room on as a reported one does (#76).
 
+### Fixed
+- Sleep After AirPlay handles rare overlaps better (found by the room
+  simulation, #77). A new cast that starts just as another ends is no
+  longer taken for the end. An app opened during the wait means a later
+  cast no longer puts the Apple TV to sleep. When the network does not say
+  whether a cast ended, the Apple TV is kept on.
+
 ## 1.1 "Walker", build 87 (2026-12-08)
 
 ### Added
