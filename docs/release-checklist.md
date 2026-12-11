@@ -142,8 +142,8 @@ it can):
    the binding).
 7. **The connection.** The box restarted, its network cable pulled and put
    back, a new address: the driver finds it again by its identity and says
-   so; a box last seen asleep is not contacted on a timer; while awake, one
-   liveness check every 15 s (owner's Q16) and nothing more.
+   so; one liveness check every 15 s, asleep too (owner's Q16 as changed by
+   #76), and nothing more.
 8. **The stock driver.** Navigation and Halo voice through the stock
    driver work as before; its two Menu tap settings are off; nothing the
    companion does makes the stock driver act, and nothing the stock driver

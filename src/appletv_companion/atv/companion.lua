@@ -72,10 +72,11 @@
 -- caller decides when to check: nothing here asks on a timer. A liveness answer that differs from
 -- the last state (a push was missed) re-registers as well.
 --
--- Liveness (contract 3.3, owner Q16): while the last known state is not asleep, a FetchAttentionState
--- goes out every 15 s; a request unanswered within 5 s is a miss, any answer (even an _em error) clears
--- the misses, and the second miss in a row ends the session as "stalled". No probe is sent while
--- asleep (a state check is the caller's); a probe still out when the box falls asleep does not count.
+-- Liveness (contract 3.3, owner Q16; #76: asleep too, owner 2026-12-11): in every state a
+-- FetchAttentionState goes out every 15 s; a request unanswered within 5 s is a miss, any answer (even
+-- an _em error) clears the misses, and the second miss in a row ends the session as "stalled". A
+-- probe sent while awake that is still out when the box falls asleep does not count (#76: a bedroom
+-- session went half-dead while asleep, nothing probed it, and a wake was missed).
 -- Probing runs only on a connection whose connect-time FetchAttentionState was answered (with a
 -- state or an _em): a box that never answers it would otherwise be closed and reopened every
 -- half-minute (edge-cases-appletv N1); such a connection relies on TCP keep-alive and the pushes,
@@ -670,11 +671,7 @@ function Session:_liveness()
 	if self.state ~= "ready" or not self.probing then
 		return
 	end
-	if self.asleep then
-		self:_cancel(self.probe_timer)
-		self.probe_timer = nil
-		self.misses = 0
-	elseif self.probe_timer == nil then
+	if self.probe_timer == nil then
 		self.probe_timer = self:_after(self.liveness_ms, function()
 			self.probe_timer = nil
 			self:_probe()
@@ -683,16 +680,17 @@ function Session:_liveness()
 end
 
 function Session:_probe()
-	if self.state ~= "ready" or self.asleep then
+	if self.state ~= "ready" then
 		return
 	end
 	self:_liveness() -- the next tick
+	local sent_awake = not self.asleep
 	self:request("FetchAttentionState", {}, function(content, err)
 		if err == "closed" then
 			return
 		end
 		if err == "timeout" then
-			if self.asleep then
+			if sent_awake and self.asleep then
 				return -- it fell asleep meanwhile: not a miss
 			end
 			self.misses = self.misses + 1

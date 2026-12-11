@@ -6,7 +6,7 @@ Status: contract, 2026-12-04, branch `feature/2-v1-power` (PR #11). It builds on
 
 1. **Pairs** with one Apple TV over the Companion protocol: a Composer action starts pair-setup, the TV shows a PIN, the dealer types it into a property, and the driver stores its long-term keys in persisted data (`C4:PersistSetValue`), never in a property.
 2. **Finds the box by identity** (`rpMRtID`) with one-shot mDNS queries. The address and port are a cache, and an `Address` property is a fallback only for networks without multicast (design §3.3).
-3. **Holds one encrypted Companion session** per box: pair-verify, `_systemInfo` with a static `_i`, `_sessionStart`, `_interest` for `SystemStatus` and `TVSystemStatus`, `FetchAttentionState`. Power comes from the pushes (state 1 asleep; 2 screensaver, 3 awake and 4 idle count as on). While awake, a liveness `FetchAttentionState` goes out every 15 s (owner, Q16); nothing is sent while asleep.
+3. **Holds one encrypted Companion session** per box: pair-verify, `_systemInfo` with a static `_i`, `_sessionStart`, `_interest` for `SystemStatus` and `TVSystemStatus`, `FetchAttentionState`. Power comes from the pushes (state 1 asleep; 2 screensaver, 3 awake and 4 idle count as on). A liveness `FetchAttentionState` goes out every 15 s, asleep too (owner, Q16; #76 since 1.2).
 4. **Drives one room** (one driver per box and per room, Q3), by the rules of design §3 item 4 and §4. Wake turns the room on only if it is off, at once, and already at the wake's early sign (#19, below). Sleep turns it off after 2 s (owner, 2026-12-04, #19; 5 s before), only if the Apple TV is still its source. Room Off puts the box to sleep. A room selecting the Apple TV wakes it. The first reading after a connect never acts. Commands never repeat. A person's Room Off wins.
 5. **Shows its state** in Composer (status properties), and gives programming events, variables and conditionals for everything it does automatically, whether or not automation is on (edge-cases-control4 §4).
 
@@ -100,7 +100,7 @@ All modules sit under `src/appletv_companion/atv/` (`require "atv.<name>"`) as p
   - `c:on_power(fn(state_name, raw))`, with state_name `asleep`, `awake`, `screensaver`, `idle` or `unknown`
   - `c:close()`
 
-  While the last power state is not `asleep`, a liveness `FetchAttentionState` goes out every 15 s, and two missed answers close the session with reason `stalled`. Nothing is sent while asleep.
+  A liveness `FetchAttentionState` goes out every 15 s in every state (asleep too since #76), and two missed answers close the session with reason `stalled`. An answer that shows a state no push reported is taken as the box's push (#76: the gap is at most one probe).
 - `tests/helpers/fake_atv.lua`: a Lua fake Apple TV that answers pair-verify and the session from fixtures (pyatv's own fake device, `local/ref/pyatv/tests/fake_device/`, or vectors generated with pyatv), and pushes power events on demand. It is good enough for the companion spec and for agent **A**'s app spec later.
 
 ### 3.4 Network: agent **N**

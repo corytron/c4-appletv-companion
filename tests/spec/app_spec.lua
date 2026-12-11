@@ -591,9 +591,10 @@ describe("atv.app", function()
 	end)
 
 	describe("room", function()
-		local function automated(box_opts)
+		local function automated(box_opts, liveness_ms)
 			local h = harness({ paired = true, props = { ["Room Automation"] = "On" },
 				choices = { room = "own", source = PROXY, source_name = "Apple TV" } })
+			if liveness_ms then require("atv.companion").LIVENESS_MS = liveness_ms end
 			h.connected(box_opts)
 			return h
 		end
@@ -839,9 +840,10 @@ describe("atv.app", function()
 	-- #42: the Office box (tvOS 26.6.1) kept its session and its other events
 	-- but pushed no SystemStatus/TVSystemStatus for hours.
 	describe("self-healing (#42)", function()
-		local function automated(box_opts)
+		local function automated(box_opts, liveness_ms)
 			local h = harness({ paired = true, props = { ["Room Automation"] = "On" },
 				choices = { room = "own", source = PROXY, source_name = "Apple TV" } })
+			if liveness_ms then require("atv.companion").LIVENESS_MS = liveness_ms end
 			h.connected(box_opts)
 			return h
 		end
@@ -950,27 +952,49 @@ describe("atv.app", function()
 			assert.equal(1, #h.sent("SELECT_VIDEO_DEVICE"))
 		end)
 
+		it("#76: a wake the box did not push, found by the next liveness probe, turns the room on", function()
+			local h = automated({ power = 1, power_pushes = false })
+			fake.set_variable(ROOM, 1000, "0")
+			h.pump()
+			assert.equal("ASLEEP", h.var("POWER_STATE"))
+			h.wait(25000) -- past the connect's quiet window (G5)
+			h.box.power = 3 -- woke without a push and without any other event
+			h.wait(15500)
+			assert.equal("AWAKE", h.var("POWER_STATE"))
+			assert.is_true(contains(h.events(), "Apple TV Woke"))
+			assert.equal(1, #h.sent("SELECT_VIDEO_DEVICE"), h.props["Last Action"]) -- taken as its push
+		end)
+
+		it("#76: a half-dead session while asleep is found within two probes and reconnected", function()
+			local h = automated({ power = 1 })
+			h.box:stall()
+			h.wait(36000)
+			assert.equal("UNKNOWN", h.var("POWER_STATE"))
+			assert.equal("0", h.var("CONNECTED"))
+		end)
+
 		it("asks nothing new while the box is awake, or while its pushes flow", function()
-			local h = automated({ power = 3 })
+			-- #76: liveness runs asleep too: off here, so the counts are the connect's fetch and checks
+			local h = automated({ power = 3 }, 3600000)
 			h.wait(16000)
-			assert.equal(2, fetches(h), "the connect's and one liveness probe")
+			assert.equal(1, fetches(h), "the connect's")
 			for _, name in ipairs({ "NowPlayingInfo", "_iMC", "SupportedActions", "SiriStatus" }) do
 				h.box:push_event(name)
 			end
 			h.wait(7000)
-			assert.equal(2, fetches(h), "awake: liveness covers it (Q16)")
+			assert.equal(1, fetches(h), "awake: liveness covers it (Q16)")
 			h.box:push_power(1)
 			h.box:push_event("SupportedActions") -- the sleep's own burst, ~15 ms after its Asleep
 			h.box:push_event("NowPlayingInfo")
 			h.wait(60000)
-			assert.equal(2, fetches(h), "events right after a push: the pushes flow")
+			assert.equal(1, fetches(h), "events right after a push: the pushes flow")
 			assert.equal(3, #h.box:requests("_interest"))
 			-- A remote wake that pushes: its early sign's Awake comes within the grace.
 			h.box:push_event("SupportedActions")
 			h.wait(4000)
 			h.box:push_power(3)
 			h.wait(5000)
-			assert.equal(2, fetches(h))
+			assert.equal(1, fetches(h))
 			assert.equal("1", h.var("CONNECTED"))
 		end)
 

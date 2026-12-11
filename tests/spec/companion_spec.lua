@@ -207,15 +207,18 @@ describe("atv.companion", function()
 			assert.same({ { "awake", 3, "push" }, { "awake", 3, "fetch" } }, rec.power)
 		end)
 
-		it("connects to a sleeping box without waking it, and sends nothing while it sleeps (T8)", function()
+		it("connects to a sleeping box without waking it, and only probes it while it sleeps (T8, #76)", function()
 			local c, box, sched, rec = connect({ box = { power = 1 } })
 			assert.equal("asleep", c.power)
 			assert.same({ "asleep", 1, "fetch" }, last_power(rec))
-			sched.advance(10 * 60 * 1000)
-			box:flush()
-			assert.equal(1, count(box, "FetchAttentionState"))
+			for _ = 1, 40 do
+				sched.advance(15000)
+				box:flush()
+			end
+			assert.equal(41, count(box, "FetchAttentionState"))
 			assert.equal(0, count(box, "_hidC"))
-			assert.equal(0, sched.armed())
+			assert.equal(1, sched.armed(), "the next probe")
+			assert.equal("asleep", c.power)
 			assert.is_nil(rec.ended)
 		end)
 
@@ -407,20 +410,29 @@ describe("atv.companion", function()
 			assert.is_nil(rec.ended)
 		end)
 
-		it("sends nothing while asleep, and starts again 15 s after the wake", function()
+		it("probes while asleep too, every 15 s (#76)", function()
 			local _, box, sched, rec = connect()
 			box:push_power(1)
 			box:flush()
-			sched.advance(5 * 60 * 1000)
-			box:flush()
-			assert.equal(1, count(box, "FetchAttentionState"))
+			for _ = 1, 20 do
+				sched.advance(15000)
+				box:flush()
+			end
+			assert.equal(21, count(box, "FetchAttentionState"))
 			box:push_power(3)
 			box:flush()
-			sched.advance(14999)
-			assert.equal(1, count(box, "FetchAttentionState"))
-			sched.advance(1)
-			assert.equal(2, count(box, "FetchAttentionState"))
+			sched.advance(15000)
+			assert.equal(22, count(box, "FetchAttentionState"), "the tick goes on through the wake")
 			assert.is_nil(rec.ended)
+		end)
+
+		it("closes as stalled after two unanswered probes while asleep (#76: a half-dead session)", function()
+			local _, box, sched, rec = connect({ box = { power = 1 } })
+			box:stall()
+			sched.advance(20000) -- miss 1
+			assert.is_nil(rec.ended)
+			sched.advance(15000) -- miss 2
+			assert.same({ reason = "stalled" }, rec.ended)
 		end)
 
 		it("does not count a probe that was out when the box fell asleep", function()
@@ -432,9 +444,16 @@ describe("atv.companion", function()
 			box:push_power(1)
 			box:flush()
 			box:stall()
-			sched.advance(60000)
+			sched.advance(5000) -- probe 2's timeout: it fell asleep meanwhile, not a miss
 			assert.is_nil(rec.ended)
-			assert.equal(0, sched.armed())
+			box:resume()
+			sched.advance(10000) -- probe 3, at 45 s
+			box:flush()
+			for _ = 1, 4 do
+				sched.advance(15000)
+				box:flush()
+			end
+			assert.is_nil(rec.ended)
 		end)
 
 		it("reports a probe answer that shows another state (a missed push) and registers again (#42)", function()
@@ -471,14 +490,14 @@ describe("atv.companion", function()
 			assert.same({ { "awake" } }, got)
 			assert.same({ "+_iMC", "+SystemStatus", "+TVSystemStatus", "+SystemStatus", "+TVSystemStatus" },
 				interests(box))
-			-- The box fell asleep without a push: the next check says so, and liveness stops (T8).
+			-- The box fell asleep without a push: the next check says so; liveness goes on (#76).
 			box.power = 1
 			sched.advance(10000)
 			c:check("again")
 			box:flush()
 			assert.same({ "asleep", 1, "check" }, last_power(rec))
 			assert.equal("asleep", c.power)
-			assert.equal(1, sched.armed(), "the check's 10 s only; no liveness tick while asleep")
+			assert.equal(2, sched.armed(), "the check's 10 s and the liveness tick, asleep too (#76)")
 			-- Registered once each for the clean disconnect, however often sent.
 			c:close()
 			local out = interests(box)
@@ -539,7 +558,8 @@ describe("atv.companion", function()
 		end)
 
 		it("runs one check at a time and one per 10 s; a push drops a waiting one", function()
-			local c, box, sched = connect({ box = { power = 1 } })
+			-- liveness off (#76: it probes asleep too), so the counts are the checks'
+			local c, box, sched = connect({ box = { power = 1 }, session = { liveness_ms = 3600000 } })
 			local got = {}
 			local function cb(tag)
 				return function(name, err)
