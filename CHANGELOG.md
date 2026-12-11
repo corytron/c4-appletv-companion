@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.2 "Knox", build 101 (2026-12-11)
+
 ### Added
 - When the driver starts, the controller restarts or the connection comes
   back and the Apple TV is awake with the room off, the driver puts the
