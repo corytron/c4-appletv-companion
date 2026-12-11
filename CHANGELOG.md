@@ -15,10 +15,10 @@ listed; what a prerelease brought is in the release that follows it.
 ## Unreleased
 
 ### Added
-- When the connection comes back and finds the Apple TV awake with the room
-  off, the driver puts the Apple TV back to sleep after 2 minutes unless it
-  is used or the room changes, so the next wake starts the room as usual
-  (#76).
+- When the driver starts, the controller restarts or the connection comes
+  back and the Apple TV is awake with the room off, the driver puts the
+  Apple TV back to sleep after 2 minutes unless it is used or the room
+  changes, so the next wake starts the room as usual (#76).
 - When the connection comes back, a Wake the driver sent in the last 20 s
   that never reached the Apple TV is sent again, and an Apple TV found asleep
   with the room still on it turns the room off after Room Off Delay (#76).
