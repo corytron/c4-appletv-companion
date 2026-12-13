@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.2 "Knox", build 105 (2026-12-13)
+
 ### Fixed
 - Every network connection to the Apple TV is now closed, however it ends.
   A connection the Apple TV refused, dropped or ended was left open on the
