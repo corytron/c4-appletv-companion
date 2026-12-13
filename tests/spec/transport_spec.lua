@@ -139,19 +139,44 @@ describe("atv.transport", function()
 			assert.same({ { "closed", "connect_failed", 113, "No route to host" } }, events)
 		end)
 
-		it("gives up a connect that never answers after the timeout, closing the client", function()
+		it("gives up a connect that never answers after the timeout; #88: Close()s it when it answers", function()
 			local t = transport.tcp("10.0.2.180", fx.PORT_A, handlers, { connect_timeout_ms = 4000 })
 			local client = net:last_client()
 			c4.advance(3999)
 			assert.same({}, events)
 			c4.advance(1)
 			assert.same({ { "closed", "timeout" } }, events)
-			assert.equal("closed", client.state)
-			assert.is_false(client.flushed)
-			-- the cancelled connect's OnError arrives late and is ignored
-			assert.equal(1, net:flush())
-			assert.equal(1, #events)
 			assert.equal("closed", t.state)
+			assert.is_nil(t.client)
+			-- not Close()d while pending (OS 3.4.3 kept such a socket): parked until the connect answers
+			assert.equal("connecting", client.state)
+			assert.equal(0, #c4.calls_to("TCPClient:Close"))
+			client:refuse(110, "Connection timed out")
+			assert.equal(1, #c4.calls_to("TCPClient:Close"))
+			assert.equal(1, #events)
+			assert.same({}, c4.active_timers())
+		end)
+
+		it("#88: a connect given up that answers late with OnConnect is Close()d, and reports nothing", function()
+			transport.tcp("10.0.2.180", fx.PORT_A, handlers, { connect_timeout_ms = 4000 })
+			local client = net:last_client()
+			c4.advance(4000)
+			client:accept()
+			assert.equal(1, #c4.calls_to("TCPClient:Close"))
+			assert.same({ { "closed", "timeout" } }, events)
+			assert.same({}, c4.active_timers())
+		end)
+
+		it("#88: a connect given up that never answers is Close()d after PARKED_MAX_MS", function()
+			transport.tcp("10.0.2.180", fx.PORT_A, handlers, { connect_timeout_ms = 4000 })
+			c4.advance(4000 + transport.PARKED_MAX_MS - 1)
+			assert.equal(0, #c4.calls_to("TCPClient:Close"))
+			c4.advance(1)
+			assert.equal(1, #c4.calls_to("TCPClient:Close"))
+			net:flush() -- the fake's OnError for the cancelled connect: ignored
+			assert.equal(1, #c4.calls_to("TCPClient:Close"))
+			assert.equal(1, #events)
+			assert.same({}, c4.active_timers())
 		end)
 
 		it("uses CONNECT_TIMEOUT_MS by default and cancels it once connected", function()
@@ -205,13 +230,70 @@ describe("atv.transport", function()
 			assert.is_true(net:last_client().flushed)
 		end)
 
-		it("cancels a pending connect on close: the late OnError is ignored", function()
+		it("#88: a close while the connect is pending parks the client; its answer Close()s it once", function()
 			local t = transport.tcp("10.0.2.180", fx.PORT_A, handlers)
+			local client = net:last_client()
 			t:close()
-			net:flush()
+			assert.is_nil(t.client)
+			assert.equal(0, #c4.calls_to("TCPClient:Close"))
+			client:refuse()
+			assert.equal(1, #c4.calls_to("TCPClient:Close"))
 			assert.same({}, events)
 			assert.same({}, c4.active_timers())
 		end)
+
+		-- #88: every way a connection ends Close()s the client exactly once, and nothing of the
+		-- transport keeps it: not t, not a callback's upvalues.
+		local function holds(fn, client)
+			local i = 1
+			while true do
+				local name, value = debug.getupvalue(fn, i)
+				if name == nil then return false end
+				if value == client then return true end
+				i = i + 1
+			end
+		end
+
+		local function let_go(t, client)
+			assert.equal(1, #c4.calls_to("TCPClient:Close"))
+			assert.is_nil(t.client)
+			for _, fn in pairs(client.callbacks) do
+				if type(fn) == "function" then
+					assert.is_false(holds(fn, client), "a callback holds the client")
+				end
+			end
+		end
+
+		for _, case in ipairs({
+			{ "refused", function(c) c:refuse() end },
+			{ "connect_failed", function(c) c:refuse(113, "No route to host") end },
+			{ "lost (OnError while up)", function(c) c:accept(); c:fail(32, "Broken pipe") end },
+			{ "lost (reset)", function(c) c:accept(); c:reset() end },
+			{ "peer_closed", function(c) c:accept(); c:peer_close() end },
+			{ "a local close while up", function(c, t) c:accept(); t:close() end },
+		}) do
+			it("#88: " .. case[1] .. " Close()s the client once and lets it go", function()
+				local t = transport.tcp("10.0.2.180", fx.PORT_A, handlers)
+				local client = net:last_client()
+				case[2](client, t)
+				net:flush()
+				let_go(t, client)
+				t:close()
+				assert.equal(1, #c4.calls_to("TCPClient:Close"))
+			end)
+		end
+
+		it("#88: transport.stop() Close()s open and parked clients at once", function()
+			local a = transport.tcp("10.0.2.180", fx.PORT_A, handlers)
+			net:last_client():accept()
+			transport.tcp("10.0.2.181", fx.PORT_A, handlers, { connect_timeout_ms = 4000 })
+			c4.advance(4000) -- the second is parked
+			transport.stop()
+			assert.equal(2, #c4.calls_to("TCPClient:Close"))
+			assert.is_nil(a.client)
+			assert.same({}, c4.active_timers())
+		end)
+
 
 		it("keeps reading when a handler raises, and a handler may close the connection", function()
 			local log = require("common.log")

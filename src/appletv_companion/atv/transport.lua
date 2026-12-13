@@ -44,7 +44,7 @@
 --   OnConnectionStatusChanged(binding, port, status)
 --       -> transport.connection_status_changed(binding, port, status)
 --   OnDriverDestroyed -> transport.stop(): the query cancelled (its binding
---       disconnected), every open TCP client closed, every timer cancelled,
+--       disconnected), every TCP client closed (parked ones too), every timer cancelled,
 --       no handler called afterwards
 --   transport.owns(binding)   true for MDNS_BINDING
 -- The TCP client needs no entry point: its callbacks are its own.
@@ -129,10 +129,14 @@ transport.MDNS_WINDOW_MAX_MS = 30000
 transport.MAX_DATAGRAMS = 32
 transport.CONNECT_TIMEOUT_MS = 10000
 transport.ERR_REFUSED = 111           -- ECONNREFUSED [verified: hardware, the Hue project's sweep]
+transport.PARKED_MAX_MS = 150000      -- #88: a connect given up while pending is Close()d by then at the latest
+                                      -- (Linux gives up a SYN after ~127 s and reports it with OnError)
 
 local created = {}     -- binding -> true once CreateNetworkConnection ran in this run of the Lua
 local window = nil     -- the running mDNS query
 local clients = {}     -- every TCP transport not closed yet -> true
+local parked = {}      -- #88: client -> its backstop timer (or true): a connect given up while still
+                       -- pending, kept until its OnError or OnConnect, then Close()d
 local next_id = nil
 
 local function c4()
@@ -172,11 +176,57 @@ end
 local Tcp = {}
 Tcp.__index = Tcp
 
-local function end_tcp(t)
+-- #88: every client is Close()d exactly once, and nothing of the driver references it afterwards
+-- (14/_1-Overview.md: the object is cleaned up once it is no longer referenced). The callbacks
+-- use the client they are called with, never an upvalue; t.client is dropped at the end. Close()
+-- on a connect still pending did not free the socket on OS 3.4.3 (corytron/c4-awolvision-driver#110),
+-- so such a client is parked until the connect answers (OnError or OnConnect), with a backstop.
+local function close_client(client, flush)
+	call("Close", client.Close, client, flush == true)
+end
+
+local function unpark(client)
+	local timer = parked[client]
+	if timer == nil then
+		return false
+	end
+	parked[client] = nil
+	if timer ~= true then
+		cancel(timer)
+	end
+	close_client(client, false)
+	return true
+end
+
+local function park(client)
+	local timer
+	timer = set_timer(transport.PARKED_MAX_MS, function()
+		if parked[client] == timer then
+			log.info("transport: a connect given up %d s ago never answered: closed", transport.PARKED_MAX_MS / 1000)
+			unpark(client)
+		end
+	end)
+	parked[client] = timer or true
+end
+
+-- t ends: its timer cancelled, its client Close()d (or parked: still_pending, a connect given up
+-- before it answered) and forgotten.
+local function end_tcp(t, flush, still_pending)
+	local was = t.state
 	t.state = "closed"
 	clients[t] = nil
 	cancel(t.timer)
 	t.timer = nil
+	local client = t.client
+	t.client = nil
+	if client == nil then
+		return
+	end
+	if still_pending and was == "connecting" then
+		park(client)
+	else
+		close_client(client, flush)
+	end
 end
 
 -- The connection ended by itself: on_closed once.
@@ -184,11 +234,7 @@ local function closed_by(t, reason, code, msg)
 	if t.state == "closed" then
 		return
 	end
-	local client = t.client
-	end_tcp(t)
-	if reason == "timeout" and client then
-		call("Close", client.Close, client, false)
-	end
+	end_tcp(t, false, reason == "timeout")
 	if type(t.handlers.on_closed) == "function" then
 		call("on_closed", t.handlers.on_closed, reason, code, msg)
 	end
@@ -216,11 +262,7 @@ function Tcp:close(flush)
 	if self.state == "closed" then
 		return
 	end
-	local client = self.client
-	end_tcp(self)
-	if client then
-		call("Close", client.Close, client, flush == true)
-	end
+	end_tcp(self, flush, true)
 end
 
 local function whole(value, default, low, high)
@@ -254,42 +296,43 @@ function transport.tcp(address, port, handlers, opts)
 		state = "connecting" }, Tcp)
 	-- Each callback checks that it is this client's and that t is not over:
 	-- a late OnError after Close, or a callback of a closed connection, does
-	-- nothing.
-	local function live()
-		return t.client == client and t.state ~= "closed"
+	-- nothing. The client is the callback's own argument (#88: no closure
+	-- holds it); a parked one (given up while pending) is Close()d on its answer.
+	local function live(c)
+		return c ~= nil and t.client == c and t.state ~= "closed"
 	end
 	local set_ok, set_err = pcall(function()
-		client:OnConnect(function()
-			if not live() or t.state ~= "connecting" then
+		client:OnConnect(function(c)
+			if unpark(c) or not live(c) or t.state ~= "connecting" then
 				return
 			end
 			t.state = "open"
 			cancel(t.timer)
 			t.timer = nil
-			call("ReadAtLeast", client.ReadAtLeast, client, 1)
+			call("ReadAtLeast", c.ReadAtLeast, c, 1)
 			if type(handlers.on_connect) == "function" then
 				call("on_connect", handlers.on_connect, t)
 			end
 		end)
-		client:OnRead(function(_, data)
-			if not live() then
+		client:OnRead(function(c, data)
+			if not live(c) then
 				return
 			end
 			-- Read on first (14/_9): a handler that fails or closes t cannot stop it.
-			call("ReadAtLeast", client.ReadAtLeast, client, 1)
+			call("ReadAtLeast", c.ReadAtLeast, c, 1)
 			if type(data) == "string" and data ~= "" and type(handlers.on_bytes) == "function" then
 				call("on_bytes", handlers.on_bytes, data)
 			end
 		end)
-		client:OnDisconnect(function(_, code, msg)
-			if not live() then
+		client:OnDisconnect(function(c, code, msg)
+			if unpark(c) or not live(c) then
 				return
 			end
 			code = tonumber(code) or 0
 			closed_by(t, code == 0 and "peer_closed" or "lost", code, msg)
 		end)
-		client:OnError(function(_, code, msg)
-			if not live() then
+		client:OnError(function(c, code, msg)
+			if unpark(c) or not live(c) then
 				return
 			end
 			code = tonumber(code)
@@ -315,14 +358,14 @@ function transport.tcp(address, port, handlers, opts)
 	local timeout = whole(opts.connect_timeout_ms, transport.CONNECT_TIMEOUT_MS, 100, 120000)
 	t.timer = set_timer(timeout, function()
 		t.timer = nil
-		if live() and t.state == "connecting" then
+		if t.state == "connecting" then
 			closed_by(t, "timeout")
 		end
 	end)
 	local c_ok, ret = pcall(client.Connect, client, address, port)
 	if not c_ok or ret == nil then
 		local why = c_ok and "Connect refused the request" or ("Connect failed: " .. tostring(ret))
-		t:close(false)
+		end_tcp(t, false, false) -- no connect is pending: Close() at once
 		return nil, why
 	end
 	return t
@@ -508,7 +551,14 @@ function transport.stop()
 		open[#open + 1] = t
 	end
 	for _, t in ipairs(open) do
-		t:close(false)
+		end_tcp(t, false, false) -- nothing fires after this: no client may wait for an answer
+	end
+	local waiting = {}
+	for client in pairs(parked) do
+		waiting[#waiting + 1] = client
+	end
+	for _, client in ipairs(waiting) do
+		unpark(client)
 	end
 end
 
