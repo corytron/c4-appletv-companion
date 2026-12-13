@@ -14,6 +14,12 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Fixed
+- Every network connection to the Apple TV is now closed, however it ends.
+  A connection the Apple TV refused, dropped or ended was left open on the
+  controller. The controller has a limit on open connections that all
+  drivers share, so the leftovers could add up (#88).
+
 ## 1.2 "Knox", build 101 (2026-12-11)
 
 ### Added
