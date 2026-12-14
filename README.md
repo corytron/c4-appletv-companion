@@ -12,7 +12,7 @@
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) ·
 [Code of conduct](CODE_OF_CONDUCT.md) · [License](LICENSE) and [notice](NOTICE)
 
-> **1.0 "Juliette" is released.** Get it from the
+> **1.2 "Knox" is the latest release.** Get it from the
 > [Releases page](https://github.com/corytron/c4-appletv-companion/releases/latest).
 > It runs on the author's controller (OS 3.4.3) with an Apple TV 4K (3rd
 > generation) on tvOS 27.2.1; what has and has not been seen on hardware is at
@@ -56,12 +56,11 @@ device swap in every project, so the companion runs beside it instead (the
 | --- | --- | --- |
 | **Apple TV Power Companion** | `appletv_companion.c4z` | A device added beside the stock Apple TV driver's device for the same Apple TV, one per Apple TV and room. It has no controls on Navigators and no connections: it shows the Apple TV's state and what it did in Composer, runs its room, and gives programming its events, variables and conditionals. |
 
-### What 1.0 does
+### What it does
 
 - **The real power state.** Asleep or awake (the screensaver counts as
-  awake), pushed by the Apple TV itself, not polled; while it is awake, one
-  light check every 15 seconds that the connection is alive, and nothing at
-  all while it is asleep.
+  awake), pushed by the Apple TV itself, not polled, plus one light check
+  every 15 seconds that the connection is alive, so a wake is never missed.
 - **The room follows the box.** When the Apple TV wakes and its room is
   off, the room comes up with the Apple TV as its video source, right after
   the button: at the first sign of the wake, about 4 seconds before the
@@ -73,6 +72,13 @@ device swap in every project, so the companion runs beside it instead (the
   sleep 5 seconds later, and selecting the Apple TV in the room wakes it,
   so the stock driver's Menu taps are no longer needed. Switching the room
   to another source leaves the box alone.
+- **Sleep After AirPlay.** When a cast from a phone or a Mac wakes a
+  sleeping Apple TV, the Apple TV goes back to sleep 20 seconds after
+  AirPlay ends, and the room turns off with it, unless someone picks up
+  the remote or opens an app (a dealer setting; 0 turns it off).
+- **Back to a clean start.** An Apple TV found awake with its room off
+  (after a restart or a lost connection) goes back to sleep after 2 minutes
+  unless it is used, so the next wake brings the room up as usual.
 - **Careful automation.** Off until the dealer turns it on, and only for
   the one room the device is set to. A wake that Control4 caused switches
   nothing, a person's Room Off wins for 20 seconds, commands are never
@@ -95,10 +101,8 @@ device swap in every project, so the companion runs beside it instead (the
   never through a cloud service or an Apple account; no IR, and nothing
   relies on HDMI CEC.
 
-Volume through the Apple TV while it is the room's source is planned for a
-later release
-([#13](https://github.com/corytron/c4-appletv-companion/issues/13)); until
-then the room's volume goes where it went before.
+Volume stays where it was: the room's volume goes to the receiver or TV it
+went to before this driver.
 
 Control4 stays the source of truth: the room's sources, power and volume
 are Control4's to orchestrate, and the driver behaves the way Control4's own
