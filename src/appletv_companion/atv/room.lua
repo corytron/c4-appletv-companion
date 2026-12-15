@@ -1044,6 +1044,7 @@ end
 function R:room_off_elsewhere()
 	local cfg = self.cfg
 	if not (cfg.automation and cfg.proxy_id and cfg.sleep_at_room_off) then return end
+	if self:box() == nil then return end -- review m2: not connected, nothing known: no Last Action noise
 	self:arm_box_sleep()
 end
 
