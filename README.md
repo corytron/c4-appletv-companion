@@ -71,7 +71,7 @@ device swap in every project, so the companion runs beside it instead (the
 - **The box follows the room.** Control4's Room Off puts the Apple TV to
   sleep 5 seconds later, and selecting the Apple TV in the room wakes it,
   so the stock driver's Menu taps are no longer needed. Switching the room
-  to another source leaves the box alone.
+  to another source leaves the box alone until the room is turned off.
 - **Sleep After AirPlay.** When a cast from a phone or a Mac wakes a
   sleeping Apple TV, the Apple TV goes back to sleep 20 seconds after
   AirPlay ends, and the room turns off with it, unless someone picks up

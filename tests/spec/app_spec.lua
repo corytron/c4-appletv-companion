@@ -651,6 +651,22 @@ describe("atv.app", function()
 			assert.same({}, h.sent("ROOM_OFF"))
 		end)
 
+		it("marks an unchanged _iMC as a re-push, not a use (capture 2026-12-14)", function()
+			local h = automated({ power = 3 })
+			local seen = {}
+			local on_box_event = h.a.room.on_box_event
+			h.a.room.on_box_event = function(r, name, again)
+				if name == "_iMC" then seen[#seen + 1] = again end
+				return on_box_event(r, name, again)
+			end
+			h.box:push_event("_iMC", { _mcF = 511 }) -- as another client subscribing makes the box send
+			h.box:push_event("_iMC", { _mcF = 511 })
+			h.box:push_event("_iMC", { _mcF = 1 }) -- the flags changed: something happened on the box
+			h.box:push_event("_iMC", { _mcF = 1 })
+			h.pump()
+			assert.same({ true, true, false, true }, seen)
+		end)
+
 		it("routes SupportedActions and TopShelfItems to the room only while the Apple TV is asleep (#19)",
 			function()
 			local h = automated({ power = 3 })
