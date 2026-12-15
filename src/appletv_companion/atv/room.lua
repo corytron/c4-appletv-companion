@@ -36,7 +36,8 @@
 --                     (its id 1000, 1010, 1026, 1027, 1030 or its name);
 --                     → true when the variable is one this module reads.
 --                     The first value of 1000 is a baseline (EC4 §1.3).
---   r:on_box_event(name)  any other event the box pushes (atv/app.lua passes
+--   r:on_box_event(name, again)  any other event the box pushes; again: an
+--                     unchanged _iMC re-push, not a use (atv/app.lua passes
 --                     NowPlayingInfo, SupportedActions, _iMC,
 --                     MediaControlStatus, PushSiriRemoteInfo): the moments
 --                     the AirPlay rule looks (#68)
@@ -131,9 +132,11 @@
 --     box is still asleep and the room still on the Apple TV then (S1, S4,
 --     Q9); a wake inside the delay cancels it (S3); a room on another source
 --     is left alone (S2).
---   Room Off (variable 1000 from the Apple TV to 0, not this driver's): with
---     Sleep At Room Off, an awake box is put to sleep after SLEEP_GUARD_MS if
---     the room does not use it again by then (C1, Q10); a switch to another
+--   Room Off (variable 1000 to 0 from the Apple TV or from another source,
+--     not this driver's): with Sleep At Room Off, an awake box is put to sleep
+--     after SLEEP_GUARD_MS if the room does not use it again by then (C1,
+--     Q10; from another source: owner 2026-12-14, a box left awake by a switch
+--     away stays awake with the room off otherwise); a switch to another
 --     source does not sleep it (Q10b).
 --   The room selects the Apple TV (1000 to the proxy, not this driver's):
 --     with Wake On Room Select, an asleep box is woken, and that wake is
@@ -189,6 +192,8 @@ R.__index = R
 room.WAKE_HOLD_MS = 0
 room.EARLY_WAKE_MIN_ASLEEP_MS = 2000  -- #19: a sleep's own SupportedActions come within ~15 ms of its Asleep
 room.EARLY_WAKE_CONFIRM_MS = 10000    -- #19: the Awake came 3.9 to 4.0 s after the sign (remote), ~3.8 s (our Wake)
+room.SIGN_AWAKE_MAX_MS = 4700         -- 2026-12-14: an Awake later than this after a sign is not that sign's wake
+room.WAKE_AWAKE_MAX_MS = 5800         -- 2026-12-14: nor this after our Wake (its Awake came ~5.2 s later)
 room.C4_WAKE_WINDOW_MS = 20000   -- EC4 C3, ECA G5; our Wake is pushed ~5.2 s later, the stock Menu tap's ~6 s
 room.ROOM_OFF_QUIET_MS = 20000   -- EC4 C4: no wake turns the room on this soon after a Room Off
 room.CONNECT_QUIET_MS = 20000    -- ECA G4
@@ -315,6 +320,7 @@ function room.new(opts)
 	self.asleep_at = nil       -- when the box was last seen to fall asleep (the early sign's 2 s)
 	self.early = nil           -- an early wake waiting for its Awake: { kept = true } when it held a room off
 	self.early_spent = false   -- an early sign acted during this sleep: no other one acts in it
+	self.sign_at = nil         -- the last early sign while asleep, acted on or not (owner 2026-12-14)
 	self.early_at = nil        -- when one last acted: an Awake soon after is its wake (one room-on per wake)
 	self.published = {}        -- the variables as last set
 	self.actions_at = {}       -- times of automatic room commands (F2)
@@ -369,6 +375,7 @@ function R:publish(name, value)
 end
 
 function R:set_power(state)
+	if CLASS[state] == "on" and CLASS[self.power] ~= "on" then self.on_at = self:now() end
 	self.power = state
 	self:publish("POWER_STATE", state:upper())
 	self:publish("AWAKE", CLASS[state] == "on" and "1" or "0")
@@ -740,8 +747,11 @@ end
 -- An early sign of a wake (#19): the box still shows asleep. Silent when it
 -- does nothing: the real Awake follows within seconds and says why.
 function R:early_sign(now)
-	if self.pending_origin ~= nil or self:box() ~= "off" or self.early_spent then return end
+	if self:box() ~= "off" then return end
+	-- its sleep's own burst is no sign
 	if self.asleep_at == nil or now - self.asleep_at < room.EARLY_WAKE_MIN_ASLEEP_MS then return end
+	self.sign_at = now -- a Room Off now finds the box waking (owner 2026-12-14)
+	if self.pending_origin ~= nil or self.early_spent then return end
 	if not self.cfg.automation then return end
 	if self.slots.room_off and self:on_atv() then
 		-- S3 ahead of time: the room off after the sleep waits for the Awake.
@@ -1024,7 +1034,17 @@ function R:room_changed(old, new, now)
 		if not ours then self:selected_atv(now) end
 	elseif was_atv and not is_atv then
 		self:left_atv(new, ours)
+	elseif new == 0 and not ours then
+		self:room_off_elsewhere()
 	end
+end
+
+-- A Room Off while the room was on another source (owner 2026-12-14): the Apple TV left awake by
+-- the switch away sleeps with the room, as after a Room Off on the Apple TV.
+function R:room_off_elsewhere()
+	local cfg = self.cfg
+	if not (cfg.automation and cfg.proxy_id and cfg.sleep_at_room_off) then return end
+	self:arm_box_sleep()
 end
 
 -- The room selected the Apple TV (C2, Q13).
@@ -1061,8 +1081,40 @@ function R:left_atv(new, ours)
 	end
 	local cfg = self.cfg
 	if new ~= 0 or ours or not (cfg.automation and cfg.sleep_at_room_off) then return end -- Q10b
-	if self:box() == "off" then return end
+	self:arm_box_sleep()
+end
+
+-- A Room Off's sleep, SLEEP_GUARD_MS later: for an awake box, or one waking since before the Room Off.
+function R:arm_box_sleep()
+	local now = self:now()
+	-- the wake under way at the Room Off: kept, so a later stray sign or a person's wake does not replace it
+	self.off_at, self.off_waking = now, self:box() == "off"
+	self.off_sign = self.sign_at
+	self.off_wake = self.wake_pending and self.wake_sent_at or nil
+	if self.off_waking and not self:waking_until(now) then return end
 	self:arm("box_sleep", room.SLEEP_GUARD_MS, R.box_sleep_due)
+end
+
+-- The box was waking at the Room Off: was its Awake that wake's (soon after the sign, or our Wake), not
+-- a later wake of a person's (roomsim 2026-12-14: a stray sign, then a remote wake after the Room Off)?
+function R:woke_as_expected()
+	local on = self.on_at
+	if on == nil or on < self.off_at then return true end
+	return within(self.off_sign, on, room.SIGN_AWAKE_MAX_MS + 1) or within(self.off_wake, on, room.WAKE_AWAKE_MAX_MS)
+end
+
+-- While the box shows asleep but is waking (its early sign, or our Wake, just before the Room Off; a wake
+-- a person starts after it is theirs): until when its Awake may come, else nil.
+-- A Room Off then is for the box that is about to be on (roomsim 2026-12-14: the room turned off in the
+-- second before the Awake left the box awake with the room off).
+function R:waking_until(now)
+	if self:box() ~= "off" then return nil end
+	local u
+	if within(self.off_sign, now, room.EARLY_WAKE_CONFIRM_MS) then u = self.off_sign + room.EARLY_WAKE_CONFIRM_MS end
+	if within(self.off_wake, now, room.C4_WAKE_WINDOW_MS) then
+		u = math.max(u or 0, self.off_wake + room.C4_WAKE_WINDOW_MS)
+	end
+	return u
 end
 
 function R:box_sleep_due()
@@ -1073,7 +1125,16 @@ function R:box_sleep_due()
 		return
 	end
 	local box = self:box()
-	if box == "off" then return end
+	if box == "off" then
+		local now = self:now()
+		local u = self:waking_until(now)
+		if u then self:arm("box_sleep", u - now, R.box_sleep_due) end -- its Awake may still come
+		return
+	end
+	if box == "on" and self.off_waking and not self:woke_as_expected() then
+		self:say("Apple TV left awake: it woke after the room was turned off")
+		return
+	end
 	if box == nil then
 		self:say("Could not put the Apple TV to sleep: "
 			.. (self.connected and "its state is not known yet" or "not connected"))
@@ -1152,9 +1213,13 @@ local CAST_EVENTS = { NowPlayingInfo = true, SupportedActions = true, _iMC = tru
 -- SupportedActions (docs/cast-end-design.md §2).
 local MEDIA_EVENTS = { NowPlayingInfo = true, _iMC = true, MediaControlStatus = true }
 
-function R:on_box_event(name)
+function R:on_box_event(name, again)
 	if self.stopped then return end
 	local now = self:now()
+	if again then -- says nothing new: neither a use nor anything for the AirPlay rule (roomsim 2026-12-14)
+		self.log.debug("room: %s pushed again unchanged: not a use", tostring(name))
+		return
+	end
 	if self:stage_cancel() then
 		self:say("Apple TV left on: it was used while the room was off")
 	end

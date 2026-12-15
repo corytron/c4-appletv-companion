@@ -14,6 +14,23 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Changed
+- Turning the room off now puts an awake Apple TV to sleep even when the
+  room was on another source, as it already did when the room was on the
+  Apple TV (with Sleep At Room Off on). Switching to another source still
+  leaves the Apple TV awake, so it used to stay awake once the room was
+  turned off, and the next press of its remote did not bring the room up.
+- A Room Off in the second or so while the Apple TV is waking now puts it
+  to sleep once it is awake, instead of leaving it on with the room off. A
+  wake started after the Room Off is left alone.
+
+### Fixed
+- The 2-minute reset after a controller restart is no longer cancelled
+  when another device connects to the Apple TV. The Apple TV repeats its
+  media status to every connected device whenever one connects, and the
+  driver took that repeat for someone using it. The repeat also no longer
+  holds up Sleep After AirPlay.
+
 ## 1.2 "Knox", build 105 (2026-12-13)
 
 ### Fixed

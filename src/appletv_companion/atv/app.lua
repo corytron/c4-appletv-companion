@@ -1138,25 +1138,35 @@ function A:start_session(link, t)
 	end
 	local s = self.mod.companion.new(t, rec.credentials, opts)
 	link.session, link.phase, link.origin = s, "verify", self.first_origin
+	link.mcf = nil -- the last _iMC flags this session pushed
 	s:on_power(function(name, _, how) self:power(link, name, how) end)
 	s:on_ready(function(info) self:ready(link, info) end)
 	s:on_end(function(reason, detail) self:ended(link, reason, detail) end)
-	s:on_event(function(name) self:box_event(link, name) end)
+	s:on_event(function(name, content) self:box_event(link, name, content) end)
 	s:start()
 end
 
 -- Any other event the box pushes: logged; an early sign of a wake goes to the
 -- room only while this connection's last reading shows the box asleep (#19);
 -- any event while the box is not known awake may ask its state (#42 (b)).
-function A:box_event(link, name)
+-- An _iMC whose flags did not change is a re-push, not a use: the box re-sends it, unchanged, to every
+-- connected client whenever any client subscribes to it, as the stock driver does when it reconnects
+-- after a controller reboot (capture 2026-12-14).
+function A:box_event(link, name, content)
 	self.log.debug("Apple TV event %s", tostring(name))
+	local again = false
+	if name == "_iMC" then
+		local flags = type(content) == "table" and content._mcF or nil
+		again = link.mcf == nil or flags == link.mcf
+		link.mcf = flags
+	end
 	if self.link ~= link or not link.ready then
 		return
 	end
 	if link.reading and link.class == "off" and app.EARLY_WAKE_EVENTS[name] then
 		self.room:on_power("awake", "early")
 	end
-	self.room:on_box_event(name)
+	self.room:on_box_event(name, again)
 	if self.link == link and link.class ~= "on" then
 		self:activity(link, name)
 	end

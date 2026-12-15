@@ -3,7 +3,9 @@
 # vectorized model of room.lua's timers and states, over a million trials, failing on any invariant
 # violation among the trials that lost no power push. wake_after_sleep is accepted: it is the
 # residual of the owner's 2 s wanted-wake window (#52), a cancelled Sleep plus a select and a remote
-# sleep within 2 s; the simulator reports it without failing.
+# sleep within 2 s; the simulator reports it without failing. awake_after_off is accepted too: its
+# residual is a remote wake pressed less than about 1 s before a Room Off, before the box shows any
+# sign of the wake, which the driver cannot see (docs/edge-cases-control4.md C1b; ~0.04 % of trials).
 #
 # Usage: tools/gpu/roomsim.sh [--trials N] [--seed S]   (default 1000000 and 1, ROOMSIM_TRIALS too)
 #
@@ -38,4 +40,4 @@ need_toolkit
 if ! grep -q -- '--accept' "$GPU_TOOLKIT/gpu_toolkit/roomsim.py" 2>/dev/null; then
 	skip "the toolkit's roomsim has no --fail-on-violation --accept yet"
 fi
-gpu_tool roomsim --trials "$trials" --seed "$seed" --fail-on-violation --accept wake_after_sleep
+gpu_tool roomsim --trials "$trials" --seed "$seed" --fail-on-violation --accept wake_after_sleep,awake_after_off
