@@ -5,7 +5,8 @@
 # residual of the owner's 2 s wanted-wake window (#52), a cancelled Sleep plus a select and a remote
 # sleep within 2 s; the simulator reports it without failing. awake_after_off is accepted too: its
 # residual is a remote wake pressed less than about 1 s before a Room Off, before the box shows any
-# sign of the wake, which the driver cannot see (docs/edge-cases-control4.md C1b; ~0.04 % of trials).
+# sign of the wake, which the driver cannot see (docs/edge-cases-control4.md C1b; ~0.04 % of trials;
+# accepted by the owner 2026-12-15).
 #
 # Usage: tools/gpu/roomsim.sh [--trials N] [--seed S]   (default 1000000 and 1, ROOMSIM_TRIALS too)
 #
