@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.2 "Knox", build 112 (2026-12-14)
+
 ### Changed
 - Turning the room off now puts an awake Apple TV to sleep even when the
   room was on another source, as it already did when the room was on the
