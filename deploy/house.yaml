@@ -13,4 +13,5 @@ environment: house
 release: v1.2
 build: 112
 drivers: appletv_companion
-debug_mode: Off
+debug_mode: On
+debug_until: 2027-01-18
